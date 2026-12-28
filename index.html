@@ -448,7 +448,13 @@
                 return;
             }
             const client = getSupabaseClient();
-            if (!client) return;
+            if (!client) {
+                saveSupabaseConfig({ lastSyncStatus: 'Client Supabase belum siap' });
+                if (!silent) {
+                    showToast('Library Supabase belum termuat. Periksa koneksi internet.', 'error');
+                }
+                return;
+            }
 
             try {
                 saveSupabaseConfig({ lastSyncStatus: 'Menyinkronkan...' });
@@ -463,7 +469,8 @@
                     letter_kop: state.data.letterKop || {},
                     signatories: state.data.signatories || []
                 };
-                await client.from('school_settings').upsert(settingsRow, { onConflict: 'id' });
+                const { error: settingsErr } = await client.from('school_settings').upsert(settingsRow, { onConflict: 'id' });
+                if (settingsErr) throw new Error(`school_settings: ${settingsErr.message}`);
 
                 const studentRows = (state.data.students || []).map(s => ({
                     id: s.id,
@@ -475,7 +482,8 @@
                     status: s.status || 'Aktif'
                 }));
                 if (studentRows.length) {
-                    await client.from('students').upsert(studentRows, { onConflict: 'id' });
+                    const { error: studentsErr } = await client.from('students').upsert(studentRows, { onConflict: 'id' });
+                    if (studentsErr) throw new Error(`students: ${studentsErr.message}`);
                 }
 
                 const teacherRows = (state.data.teachers || []).map(t => ({
@@ -487,7 +495,8 @@
                     phone: t.phone || ''
                 }));
                 if (teacherRows.length) {
-                    await client.from('teachers').upsert(teacherRows, { onConflict: 'id' });
+                    const { error: teachersErr } = await client.from('teachers').upsert(teacherRows, { onConflict: 'id' });
+                    if (teachersErr) throw new Error(`teachers: ${teachersErr.message}`);
                 }
 
                 const categoryRows = (state.data.pointCategories || []).map(c => ({
@@ -497,7 +506,20 @@
                     points: Number(c.points || 0)
                 }));
                 if (categoryRows.length) {
-                    await client.from('point_categories').upsert(categoryRows, { onConflict: 'id' });
+                    const { error: catErr } = await client.from('point_categories').upsert(categoryRows, { onConflict: 'id' });
+                    if (catErr) throw new Error(`point_categories: ${catErr.message}`);
+                }
+
+                const attendanceRows = (state.data.attendance || []).map(a => ({
+                    id: a.id,
+                    student_id: a.studentId,
+                    att_date: a.date || getTodayISO(),
+                    att_time: a.time || '',
+                    status: a.status || 'Hadir'
+                }));
+                if (attendanceRows.length) {
+                    const { error: attErr } = await client.from('attendance').upsert(attendanceRows, { onConflict: 'id' });
+                    if (attErr) throw new Error(`attendance: ${attErr.message}`);
                 }
 
                 const pointsRows = (state.data.pointsHistory || []).map(h => ({
@@ -514,7 +536,14 @@
                     evidence_image_name: h.evidenceImageName || ''
                 }));
                 if (pointsRows.length) {
-                    await client.from('points_history').upsert(pointsRows, { onConflict: 'id' });
+                    const { error: pointsErr } = await client.from('points_history').upsert(pointsRows, { onConflict: 'id' });
+                    if (pointsErr) throw new Error(`points_history: ${pointsErr.message}`);
+                }
+
+                // Pastikan saldo poin siswa di tabel students tetap sesuai dengan state lokal setelah insert/upsert points_history
+                if (studentRows.length && pointsRows.length) {
+                    const { error: reSyncStudentsErr } = await client.from('students').upsert(studentRows, { onConflict: 'id' });
+                    if (reSyncStudentsErr) throw new Error(`students (re-sync): ${reSyncStudentsErr.message}`);
                 }
 
                 const dudiRows = (state.data.dudiPartners || []).map(d => ({
@@ -533,7 +562,8 @@
                     last_sent_at: d.lastSentAt || ''
                 }));
                 if (dudiRows.length) {
-                    await client.from('dudi_partners').upsert(dudiRows, { onConflict: 'id' });
+                    const { error: dudiErr } = await client.from('dudi_partners').upsert(dudiRows, { onConflict: 'id' });
+                    if (dudiErr) throw new Error(`dudi_partners: ${dudiErr.message}`);
                 }
 
                 const pklRows = (state.data.pkl || []).map(p => ({
@@ -560,7 +590,8 @@
                     cert_signatory_nip: formatNipDisplay(p.certSignatoryNip || '-')
                 }));
                 if (pklRows.length) {
-                    await client.from('pkl_records').upsert(pklRows, { onConflict: 'id' });
+                    const { error: pklErr } = await client.from('pkl_records').upsert(pklRows, { onConflict: 'id' });
+                    if (pklErr) throw new Error(`pkl_records: ${pklErr.message}`);
                 }
 
                 const ukkRows = (state.data.ukk || []).map(u => ({
@@ -577,7 +608,8 @@
                     notes: u.notes || ''
                 }));
                 if (ukkRows.length) {
-                    await client.from('ukk_records').upsert(ukkRows, { onConflict: 'id' });
+                    const { error: ukkErr } = await client.from('ukk_records').upsert(ukkRows, { onConflict: 'id' });
+                    if (ukkErr) throw new Error(`ukk_records: ${ukkErr.message}`);
                 }
 
                 const archiveRows = (state.data.archives || []).map(ar => ({
@@ -592,7 +624,19 @@
                     updated_at: ar.updatedAt || getTodayISO()
                 }));
                 if (archiveRows.length) {
-                    await client.from('archives').upsert(archiveRows, { onConflict: 'id' });
+                    const { error: archErr } = await client.from('archives').upsert(archiveRows, { onConflict: 'id' });
+                    if (archErr) throw new Error(`archives: ${archErr.message}`);
+                }
+
+                const logRows = (state.data.activityLogs || []).slice(0, 50).map(l => ({
+                    id: l.id,
+                    log_date: l.date || getTodayISO(),
+                    log_time: l.time || '',
+                    description: l.text || ''
+                })).filter(l => l.description);
+                if (logRows.length) {
+                    const { error: logErr } = await client.from('activity_logs').upsert(logRows, { onConflict: 'id' });
+                    if (logErr) throw new Error(`activity_logs: ${logErr.message}`);
                 }
 
                 const syncTime = `${formatDateIndo(getTodayISO())} ${getNowTime()}`;
@@ -600,11 +644,15 @@
                 if (!silent) {
                     renderShell();
                     showToast('Data berhasil disinkronkan ke Supabase.', 'success');
+                } else if (state.activeTab === 'admin' && state.adminSubTab === 'supabase') {
+                    renderShell();
                 }
             } catch (err) {
                 saveSupabaseConfig({ lastSyncStatus: `Gagal sync: ${err.message}` });
-                if (!silent) {
+                if (!silent || (state.activeTab === 'admin' && state.adminSubTab === 'supabase')) {
                     renderShell();
+                }
+                if (!silent) {
                     showToast(`Gagal sinkron ke Supabase: ${err.message}`, 'error');
                 }
             }
