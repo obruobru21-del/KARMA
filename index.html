@@ -34,6 +34,11 @@
             background: #cbd5e1;
             border-radius: 9999px;
         }
+        .karma-toast-bar {
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            transition: opacity 250ms ease, transform 250ms ease;
+        }
         .a4-print-sheet {
             width: 210mm;
             min-height: 297mm;
@@ -131,30 +136,31 @@
     </style>
 </head>
 <body class="min-h-screen antialiased selection:bg-violet-200 selection:text-violet-950">
+    <!-- Kontainer utama aplikasi -->
     <div id="app" class="min-h-screen flex flex-col lg:flex-row"></div>
 
-    <!-- Modal Dialog -->
-    <div id="modal-root" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+    <!-- Modal dialog untuk form, riwayat poin, dan sertifikat -->
+    <div id="modal-root" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 p-3 sm:p-4">
         <div class="bg-white rounded-3xl border border-violet-100 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-                <h3 id="modal-title" class="text-base sm:text-lg font-extrabold text-slate-900"></h3>
-                <button type="button" onclick="closeModal()" class="w-9 h-9 rounded-2xl bg-slate-100 hover:bg-rose-100 hover:text-rose-700 text-slate-600 font-extrabold flex items-center justify-center cursor-pointer">
+            <div class="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+                <h3 id="modal-title" class="text-sm sm:text-lg font-extrabold text-slate-900"></h3>
+                <button type="button" onclick="closeModal()" class="w-9 h-9 rounded-2xl bg-slate-100 hover:bg-rose-100 hover:text-rose-700 text-slate-600 font-extrabold flex items-center justify-center cursor-pointer shrink-0">
                     ✕
                 </button>
             </div>
-            <div id="modal-body" class="p-5 overflow-y-auto custom-scroll space-y-4"></div>
+            <div id="modal-body" class="p-4 sm:p-5 overflow-y-auto custom-scroll space-y-4"></div>
         </div>
     </div>
 
-    <!-- Toast Notifications -->
-    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+    <!-- Notifikasi transparan 50% di atas / tengah bawah layar -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-full max-w-md px-3 sm:top-auto sm:bottom-5"></div>
 
-    <!-- Dedicated A4 Print Container -->
+    <!-- Area khusus cetak dokumen -->
     <div id="printable-qr-area"></div>
 
     <script>
         const STORAGE_KEY = 'KARMA_RPL_SMKN_KASOMALANG_V1';
-        const DEFAULT_ADMIN_PIN = '123456';
+        const DEFAULT_ADMIN_PIN = 'muach';
         const SUPABASE_PROJECT_REF = 'knvyjekmehuotvffpknu';
         const DEFAULT_SUPABASE_URL = `https://${SUPABASE_PROJECT_REF}.supabase.co`;
         const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_z_EnSBuHFavGkTwr4iqmvw_oPTAWxWP';
@@ -175,7 +181,7 @@
             return {
                 schoolName: 'SMK Negeri Kasomalang',
                 majorName: 'Rekayasa Perangkat Lunak (RPL)',
-                appPhilosophy: 'Setiap tindakan (Karsa, Aksara, Rekayasa, Makna, Amanah) membentuk rekam jejak karakter dan kompetensi siswa.',
+                appPhilosophy: 'Setiap tindakan membentuk rekam jejak karakter dan kompetensi siswa.',
                 adminPin: DEFAULT_ADMIN_PIN,
                 classes: ['X RPL 1', 'X RPL 2', 'XI RPL 1', 'XI RPL 2', 'XII RPL 1', 'XII RPL 2'],
                 letterKop: {
@@ -443,7 +449,7 @@
             const cfg = getSupabaseConfig();
             if (!cfg.anonKey) {
                 if (!silent) {
-                    showToast('Isi Publishable/Anon Key Supabase di tab Supabase agar bisa sinkron ke database.', 'warning');
+                    showToast('Isi Publishable/Anon Key Supabase pada menu Pengaturan.', 'warning');
                 }
                 return;
             }
@@ -486,6 +492,8 @@
                     if (studentsErr) throw new Error(`students: ${studentsErr.message}`);
                 }
 
+                const validStudentIds = new Set(studentRows.map(s => s.id));
+
                 const teacherRows = (state.data.teachers || []).map(t => ({
                     id: t.id,
                     name: t.name,
@@ -510,37 +518,40 @@
                     if (catErr) throw new Error(`point_categories: ${catErr.message}`);
                 }
 
-                const attendanceRows = (state.data.attendance || []).map(a => ({
-                    id: a.id,
-                    student_id: a.studentId,
-                    att_date: a.date || getTodayISO(),
-                    att_time: a.time || '',
-                    status: a.status || 'Hadir'
-                }));
+                const attendanceRows = (state.data.attendance || [])
+                    .filter(a => validStudentIds.has(a.studentId))
+                    .map(a => ({
+                        id: a.id,
+                        student_id: a.studentId,
+                        att_date: a.date || getTodayISO(),
+                        att_time: a.time || '',
+                        status: a.status || 'Hadir'
+                    }));
                 if (attendanceRows.length) {
                     const { error: attErr } = await client.from('attendance').upsert(attendanceRows, { onConflict: 'id' });
                     if (attErr) throw new Error(`attendance: ${attErr.message}`);
                 }
 
-                const pointsRows = (state.data.pointsHistory || []).map(h => ({
-                    id: h.id,
-                    student_id: h.studentId,
-                    pt_date: h.date || getTodayISO(),
-                    category_name: h.categoryName || 'Umum',
-                    points: Number(h.points || 0),
-                    note: h.note || '',
-                    evidence_text: h.evidenceText || '',
-                    evidence_audio_url: h.evidenceAudioUrl || '',
-                    evidence_audio_name: h.evidenceAudioName || '',
-                    evidence_image_url: h.evidenceImageUrl || '',
-                    evidence_image_name: h.evidenceImageName || ''
-                }));
+                const pointsRows = (state.data.pointsHistory || [])
+                    .filter(h => validStudentIds.has(h.studentId))
+                    .map(h => ({
+                        id: h.id,
+                        student_id: h.studentId,
+                        pt_date: h.date || getTodayISO(),
+                        category_name: h.categoryName || 'Umum',
+                        points: Number(h.points || 0),
+                        note: h.note || '',
+                        evidence_text: h.evidenceText || '',
+                        evidence_audio_url: h.evidenceAudioUrl || '',
+                        evidence_audio_name: h.evidenceAudioName || '',
+                        evidence_image_url: h.evidenceImageUrl || '',
+                        evidence_image_name: h.evidenceImageName || ''
+                    }));
                 if (pointsRows.length) {
                     const { error: pointsErr } = await client.from('points_history').upsert(pointsRows, { onConflict: 'id' });
                     if (pointsErr) throw new Error(`points_history: ${pointsErr.message}`);
                 }
 
-                // Pastikan saldo poin siswa di tabel students tetap sesuai dengan state lokal setelah insert/upsert points_history
                 if (studentRows.length && pointsRows.length) {
                     const { error: reSyncStudentsErr } = await client.from('students').upsert(studentRows, { onConflict: 'id' });
                     if (reSyncStudentsErr) throw new Error(`students (re-sync): ${reSyncStudentsErr.message}`);
@@ -566,47 +577,51 @@
                     if (dudiErr) throw new Error(`dudi_partners: ${dudiErr.message}`);
                 }
 
-                const pklRows = (state.data.pkl || []).map(p => ({
-                    id: p.id,
-                    student_id: p.studentId,
-                    dudi_id: p.dudiId || null,
-                    mentor: p.mentor || '',
-                    start_date: p.startDate || null,
-                    end_date: p.endDate || null,
-                    status: p.status || 'Aktif',
-                    score: Number(p.score || 0),
-                    journal_count: Number(p.journalCount || 0),
-                    notes: p.notes || '',
-                    competencies: p.competencies || '',
-                    aspect_scores: p.aspectScores || {},
-                    monitoring_logs: p.monitoringLogs || [],
-                    certificate_no: p.certificateNo || '',
-                    cert_birth_info: p.certBirthInfo || '-',
-                    cert_place: p.certPlace || 'Kasomalang',
-                    cert_date: p.certDate || null,
-                    cert_qualitative: p.certQualitative || '',
-                    cert_signatory_name: p.certSignatoryName || '',
-                    cert_signatory_role: p.certSignatoryRole || 'Pembimbing / Pimpinan Dunia Kerja',
-                    cert_signatory_nip: formatNipDisplay(p.certSignatoryNip || '-')
-                }));
+                const pklRows = (state.data.pkl || [])
+                    .filter(p => validStudentIds.has(p.studentId))
+                    .map(p => ({
+                        id: p.id,
+                        student_id: p.studentId,
+                        dudi_id: p.dudiId || null,
+                        mentor: p.mentor || '',
+                        start_date: p.startDate || null,
+                        end_date: p.endDate || null,
+                        status: p.status || 'Aktif',
+                        score: Number(p.score || 0),
+                        journal_count: Number(p.journalCount || 0),
+                        notes: p.notes || '',
+                        competencies: p.competencies || '',
+                        aspect_scores: p.aspectScores || {},
+                        monitoring_logs: p.monitoringLogs || [],
+                        certificate_no: p.certificateNo || '',
+                        cert_birth_info: p.certBirthInfo || '-',
+                        cert_place: p.certPlace || 'Kasomalang',
+                        cert_date: p.certDate || null,
+                        cert_qualitative: p.certQualitative || '',
+                        cert_signatory_name: p.certSignatoryName || '',
+                        cert_signatory_role: p.certSignatoryRole || 'Pembimbing / Pimpinan Dunia Kerja',
+                        cert_signatory_nip: formatNipDisplay(p.certSignatoryNip || '-')
+                    }));
                 if (pklRows.length) {
                     const { error: pklErr } = await client.from('pkl_records').upsert(pklRows, { onConflict: 'id' });
                     if (pklErr) throw new Error(`pkl_records: ${pklErr.message}`);
                 }
 
-                const ukkRows = (state.data.ukk || []).map(u => ({
-                    id: u.id,
-                    student_id: u.studentId,
-                    industry_name: u.industryName || '',
-                    assessor: u.assessor || '',
-                    schedule_date: u.scheduleDate || null,
-                    school_year: u.schoolYear || '2026/2027',
-                    scheme: u.scheme || '',
-                    status: u.status || 'Terjadwal',
-                    score: Number(u.score || 0),
-                    criteria_scores: u.criteriaScores || {},
-                    notes: u.notes || ''
-                }));
+                const ukkRows = (state.data.ukk || [])
+                    .filter(u => validStudentIds.has(u.studentId))
+                    .map(u => ({
+                        id: u.id,
+                        student_id: u.studentId,
+                        industry_name: u.industryName || '',
+                        assessor: u.assessor || '',
+                        schedule_date: u.scheduleDate || null,
+                        school_year: u.schoolYear || '2026/2027',
+                        scheme: u.scheme || '',
+                        status: u.status || 'Terjadwal',
+                        score: Number(u.score || 0),
+                        criteria_scores: u.criteriaScores || {},
+                        notes: u.notes || ''
+                    }));
                 if (ukkRows.length) {
                     const { error: ukkErr } = await client.from('ukk_records').upsert(ukkRows, { onConflict: 'id' });
                     if (ukkErr) throw new Error(`ukk_records: ${ukkErr.message}`);
@@ -643,17 +658,18 @@
                 saveSupabaseConfig({ lastSyncAt: syncTime, lastSyncStatus: 'Terhubung & Tersinkron' });
                 if (!silent) {
                     renderShell();
-                    showToast('Data berhasil disinkronkan ke Supabase.', 'success');
+                    showToast('Data tersinkron ke Supabase.', 'success');
                 } else if (state.activeTab === 'admin' && state.adminSubTab === 'supabase') {
                     renderShell();
                 }
             } catch (err) {
+                console.error('[KARMA Supabase Sync Error]:', err);
                 saveSupabaseConfig({ lastSyncStatus: `Gagal sync: ${err.message}` });
                 if (!silent || (state.activeTab === 'admin' && state.adminSubTab === 'supabase')) {
                     renderShell();
                 }
                 if (!silent) {
-                    showToast(`Gagal sinkron ke Supabase: ${err.message}`, 'error');
+                    showToast(`Gagal sinkron: ${err.message}`, 'error');
                 }
             }
         }
@@ -847,9 +863,9 @@
                     lastSyncStatus: 'Terhubung & Ditarik dari Supabase'
                 });
                 renderShell();
-                showToast('Data berhasil ditarik dari Supabase.', 'success');
+                showToast('Data diperbarui dari Supabase.', 'success');
             } catch (err) {
-                showToast(`Gagal mengambil data dari Supabase: ${err.message}`, 'error');
+                showToast(`Gagal mengambil data: ${err.message}`, 'error');
             }
         }
 
@@ -891,20 +907,20 @@
             const container = document.getElementById('toast-container');
             if (!container) return;
             const palette = {
-                success: 'bg-emerald-900 text-emerald-50 border-emerald-700',
-                error: 'bg-rose-900 text-rose-50 border-rose-700',
-                warning: 'bg-amber-900 text-amber-50 border-amber-700',
-                info: 'bg-slate-900 text-white border-slate-700'
+                success: 'bg-emerald-900/50 text-emerald-50 border-emerald-400/50',
+                error: 'bg-rose-900/50 text-rose-50 border-rose-400/50',
+                warning: 'bg-amber-900/50 text-amber-50 border-amber-400/50',
+                info: 'bg-slate-900/50 text-white border-slate-400/50'
             };
             const toast = document.createElement('div');
-            toast.className = `px-4 py-2.5 rounded-2xl border shadow-lg text-xs font-bold ${palette[type] || palette.info}`;
+            toast.className = `karma-toast-bar w-fit max-w-full px-4 py-2 rounded-full border shadow-md text-xs font-bold text-center ${palette[type] || palette.info}`;
             toast.textContent = message;
             container.appendChild(toast);
             setTimeout(() => {
                 toast.style.opacity = '0';
-                toast.style.transition = 'opacity 250ms ease';
+                toast.style.transform = 'translateY(-4px)';
                 setTimeout(() => toast.remove(), 260);
-            }, 2800);
+            }, 2600);
         }
 
         function openModal(title, htmlContent, onOpenCallback = null) {
@@ -1062,14 +1078,14 @@
                     <main id="main-content" class="flex-1 p-4 sm:p-6 lg:p-8 flex items-center justify-center">
                         <div class="max-w-xl w-full bg-white rounded-3xl border border-emerald-200 p-6 text-center space-y-3 shadow-xs">
                             <span class="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
-                                Mode Form Industri Terkunci
+                                Formulir Industri
                             </span>
-                            <h2 class="text-lg font-extrabold text-slate-900">Form Penilaian PKL &amp; Data Sertifikat</h2>
+                            <h2 class="text-lg font-extrabold text-slate-900">Penilaian PKL &amp; Sertifikat</h2>
                             <p class="text-xs text-slate-600 leading-relaxed">
-                                Halaman lain dikunci khusus untuk tautan pengisian pihak industri. Silakan isi form penilaian &amp; data sertifikat pada jendela form yang tersedia.
+                                Halaman ini dikhususkan untuk pengisian penilaian dan data sertifikat oleh pihak industri.
                             </p>
                             <button type="button" onclick="reopenIndustryPortalForm()" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">
-                                Buka Kembali Form Industri
+                                Buka Formulir
                             </button>
                         </div>
                     </main>
@@ -1079,29 +1095,29 @@
 
             const navItems = [
                 { id: 'dashboard', label: 'Beranda' },
-                { id: 'attendance', label: 'Absensi & QR' },
+                { id: 'attendance', label: 'Absensi' },
                 { id: 'points', label: 'Poin Siswa' },
-                { id: 'pkl', label: 'PKL / Prakerin' },
-                { id: 'ukk', label: 'UKK RPL' },
-                { id: 'archives', label: 'Arsip Digital' },
-                { id: 'reports', label: 'Laporan / Rekap' },
-                { id: 'admin', label: 'Panel Admin' }
+                { id: 'pkl', label: 'PKL' },
+                { id: 'ukk', label: 'UKK' },
+                { id: 'archives', label: 'Arsip' },
+                { id: 'reports', label: 'Laporan' },
+                { id: 'admin', label: 'Pengaturan' }
             ];
 
             app.innerHTML = `
-                <aside class="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-violet-100 p-4 lg:p-5 flex flex-col justify-between shrink-0">
-                    <div class="space-y-4">
+                <aside class="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-violet-100 p-3.5 sm:p-4 lg:p-5 flex flex-col justify-between shrink-0">
+                    <div class="space-y-3 lg:space-y-4">
                         <div class="flex items-center justify-between gap-2">
-                            <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-2xl bg-violet-600 text-white font-extrabold flex items-center justify-center shadow-sm">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-10 h-10 rounded-2xl bg-violet-600 text-white font-extrabold flex items-center justify-center shadow-sm shrink-0">
                                     K
                                 </div>
-                                <div>
-                                    <h1 class="text-base font-extrabold text-slate-900 tracking-tight">KARMA</h1>
-                                    <p class="text-[11px] font-semibold text-violet-700">${escapeHtml(state.data.majorName)}</p>
+                                <div class="min-w-0">
+                                    <h1 class="text-base font-extrabold text-slate-900 tracking-tight truncate">KARMA</h1>
+                                    <p class="text-[11px] font-semibold text-violet-700 truncate">${escapeHtml(state.data.majorName)}</p>
                                 </div>
                             </div>
-                            <button type="button" onclick="state.mobileMenuOpen = !state.mobileMenuOpen; renderShell();" class="lg:hidden px-3 py-1.5 rounded-xl bg-violet-50 text-violet-700 text-xs font-extrabold cursor-pointer">
+                            <button type="button" onclick="state.mobileMenuOpen = !state.mobileMenuOpen; renderShell();" class="lg:hidden px-3 py-2 rounded-xl bg-violet-50 text-violet-700 text-xs font-extrabold cursor-pointer shrink-0">
                                 ${state.mobileMenuOpen ? 'Tutup' : 'Menu'}
                             </button>
                         </div>
@@ -1125,7 +1141,7 @@
                     </div>
                 </aside>
 
-                <main id="main-content" class="flex-1 p-4 sm:p-6 lg:p-8 space-y-5 overflow-y-auto custom-scroll"></main>
+                <main id="main-content" class="flex-1 p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-6xl w-full mx-auto overflow-x-hidden"></main>
             `;
 
             const main = document.getElementById('main-content');
@@ -1139,6 +1155,7 @@
             else if (state.activeTab === 'archives') renderArchivesTab(main);
             else if (state.activeTab === 'reports') renderReportsTab(main);
             else if (state.activeTab === 'admin') renderAdminTab(main);
+            else renderDashboardTab(main);
         }
 
         function renderDashboardTab(container) {
@@ -1152,7 +1169,7 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Beranda KARMA</h2>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Beranda</h2>
                         <p class="text-xs sm:text-sm text-slate-500">${escapeHtml(state.data.schoolName)} • ${escapeHtml(state.data.majorName)}</p>
                     </div>
                     <span class="text-xs font-bold text-violet-700 bg-violet-100 px-3 py-1.5 rounded-full self-start sm:self-auto">
@@ -1162,7 +1179,7 @@
 
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     <div class="bg-white rounded-3xl border border-violet-100 p-4">
-                        <p class="text-xs font-semibold text-slate-500">Total Siswa RPL</p>
+                        <p class="text-xs font-semibold text-slate-500">Total Siswa</p>
                         <p class="text-2xl font-extrabold text-slate-900 mt-1">${totalStudents}</p>
                     </div>
                     <div class="bg-white rounded-3xl border border-violet-100 p-4">
@@ -1179,7 +1196,7 @@
                     </div>
                 </div>
 
-                <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
+                <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
                     <h3 class="text-sm font-extrabold text-slate-900">Aktivitas Terbaru</h3>
                     <div class="space-y-2">
                         ${(state.data.activityLogs || []).slice(0, 6).map(log => `
@@ -1207,15 +1224,15 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Absensi &amp; QR Code</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Pencatatan kehadiran harian &amp; pemindaian kartu QR siswa</p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Absensi</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Kehadiran harian dan pemindaian QR siswa</p>
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="openQrScannerModal()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                            Scan QR Kamera
+                        <button type="button" onclick="openQrScannerModal()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
+                            Pindai QR
                         </button>
-                        <button type="button" onclick="printQrCardsA4()" class="px-4 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">
-                            Cetak Kartu QR (A4)
+                        <button type="button" onclick="printQrCardsA4()" class="px-4 py-2.5 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">
+                            Cetak Kartu QR
                         </button>
                     </div>
                 </div>
@@ -1240,7 +1257,7 @@
                                 </div>
                                 <div class="flex flex-wrap gap-1.5">
                                     ${['Hadir', 'Izin', 'Sakit', 'Alpha'].map(status => `
-                                        <button type="button" onclick="markAttendance('${st.id}', '${status}')" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                                        <button type="button" onclick="markAttendance('${st.id}', '${status}')" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                                             currentStatus === status ? 'bg-violet-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-violet-50'
                                         }">${status}</button>
                                     `).join('')}
@@ -1277,19 +1294,19 @@
         function openQrScannerModal() {
             const html = `
                 <div class="space-y-3">
-                    <p class="text-xs text-slate-600">Arahkan kamera ke QR Code siswa atau masukkan NIS / ID siswa secara manual.</p>
+                    <p class="text-xs text-slate-600">Arahkan kamera ke QR siswa atau masukkan NIS / ID siswa secara manual.</p>
                     <div class="rounded-2xl overflow-hidden bg-slate-950 aspect-video relative flex items-center justify-center">
                         <video id="qr-video" class="w-full h-full object-cover" playsinline></video>
                         <canvas id="qr-canvas" class="hidden"></canvas>
                         <span id="qr-scan-hint" class="text-xs font-bold text-slate-300">Mengaktifkan kamera...</span>
                     </div>
-                    <form onsubmit="submitManualQrAttendance(event)" class="flex gap-2">
-                        <input type="text" id="manual-qr-code" required placeholder="Ketik NISN atau ID siswa (misal: 23241001)..." class="flex-1 px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                        <button type="submit" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Catat Hadir</button>
+                    <form onsubmit="submitManualQrAttendance(event)" class="flex flex-col sm:flex-row gap-2">
+                        <input type="text" id="manual-qr-code" required placeholder="Ketik NIS atau ID siswa..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                        <button type="submit" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Catat Hadir</button>
                     </form>
                 </div>
             `;
-            openModal('Scan QR Absensi Siswa', html, startQrCameraLoop);
+            openModal('Pindai QR Absensi', html, startQrCameraLoop);
         }
 
         async function startQrCameraLoop() {
@@ -1297,7 +1314,7 @@
             const canvas = document.getElementById('qr-canvas');
             const hint = document.getElementById('qr-scan-hint');
             if (!video || !canvas || !navigator.mediaDevices?.getUserMedia) {
-                if (hint) hint.textContent = 'Kamera tidak tersedia, gunakan input manual di bawah.';
+                if (hint) hint.textContent = 'Kamera tidak tersedia, gunakan input manual.';
                 return;
             }
             try {
@@ -1326,7 +1343,7 @@
                 };
                 state.scannerAnimFrame = requestAnimationFrame(tick);
             } catch (_) {
-                if (hint) hint.textContent = 'Izin kamera ditolak/tidak aktif. Gunakan input manual.';
+                if (hint) hint.textContent = 'Kamera tidak aktif. Gunakan input manual.';
             }
         }
 
@@ -1338,7 +1355,7 @@
                 `karma:${String(s.nis || '').toLowerCase()}` === normalized
             );
             if (!student) {
-                showToast(`Kode QR "${rawText}" tidak dikenali.`, 'warning');
+                showToast(`Kode "${rawText}" tidak dikenali.`, 'warning');
                 return;
             }
             closeModal();
@@ -1371,7 +1388,7 @@
                                 <div>
                                     <p class="text-sm font-extrabold text-slate-900">${escapeHtml(st.name)}</p>
                                     <p class="text-xs text-slate-600">Kelas: ${escapeHtml(st.className)}</p>
-                                    <p class="text-xs text-slate-600">NISN: ${escapeHtml(st.nis)}</p>
+                                    <p class="text-xs text-slate-600">NIS: ${escapeHtml(st.nis)}</p>
                                 </div>
                                 <div id="qr-card-box-${idx}" class="w-20 h-20 flex items-center justify-center shrink-0"></div>
                             </div>
@@ -1414,10 +1431,10 @@
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Poin Siswa</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Prestasi, pelanggaran, pemberitahuan orang tua &amp; surat panggilan</p>
+                        <p class="text-xs sm:text-sm text-slate-500">Prestasi, pelanggaran, riwayat poin, dan pemberitahuan orang tua</p>
                     </div>
-                    <button type="button" onclick="openPointInputModal()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                        + Input Poin Siswa
+                    <button type="button" onclick="openPointInputModal()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer self-start sm:self-auto">
+                        + Tambah Poin
                     </button>
                 </div>
 
@@ -1426,7 +1443,7 @@
                         <option value="ALL">Semua Kelas</option>
                         ${(state.data.classes || []).map(c => `<option value="${escapeHtml(c)}" ${state.pointsClassFilter === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
                     </select>
-                    <input type="text" value="${escapeHtml(state.pointsSearch)}" oninput="state.pointsSearch = this.value; renderShell();" placeholder="Ketik nama, kelas, atau NISN siswa..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                    <input type="text" value="${escapeHtml(state.pointsSearch)}" oninput="state.pointsSearch = this.value; renderShell();" placeholder="Cari nama, kelas, atau NIS siswa..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                 </div>
 
                 <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-2.5">
@@ -1438,7 +1455,7 @@
                                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                     <div>
                                         <div class="flex items-center gap-2 flex-wrap">
-                                            <button type="button" onclick="openStudentPointHistoryModal('${st.id}')" class="text-left text-xs sm:text-sm font-extrabold text-slate-900 hover:text-violet-700 underline decoration-violet-300/80 underline-offset-2 cursor-pointer" title="Lihat seluruh riwayat poin siswa">
+                                            <button type="button" onclick="openStudentPointHistoryModal('${st.id}')" class="text-left text-xs sm:text-sm font-extrabold text-slate-900 hover:text-violet-700 underline decoration-violet-300/80 underline-offset-2 cursor-pointer" title="Lihat riwayat poin siswa">
                                                 ${escapeHtml(st.name)}
                                             </button>
                                             <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${Number(st.points) >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
@@ -1446,12 +1463,12 @@
                                             </span>
                                             ${isLow ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800">Perlu Pembinaan</span>' : ''}
                                         </div>
-                                        <p class="text-xs text-slate-500">${escapeHtml(st.className)} • NISN: ${escapeHtml(st.nis)}</p>
+                                        <p class="text-xs text-slate-500">${escapeHtml(st.className)} • NIS: ${escapeHtml(st.nis)}</p>
                                     </div>
                                     <div class="flex flex-wrap gap-1.5">
-                                        <button type="button" onclick="openPointInputModal('${st.id}')" class="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 cursor-pointer">Catat Poin</button>
-                                        <button type="button" onclick="sendParentWhatsApp('${st.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold hover:bg-emerald-100 cursor-pointer">WA Ortu</button>
-                                        <button type="button" onclick="openParentLetterModal('${st.id}')" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer">Surat Ortu</button>
+                                        <button type="button" onclick="openPointInputModal('${st.id}')" class="px-3 py-2 rounded-xl bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 cursor-pointer">Catat Poin</button>
+                                        <button type="button" onclick="sendParentWhatsApp('${st.id}')" class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold hover:bg-emerald-100 cursor-pointer">WA Ortu</button>
+                                        <button type="button" onclick="openParentLetterModal('${st.id}')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer">Surat Ortu</button>
                                     </div>
                                 </div>
 
@@ -1465,18 +1482,18 @@
                                                 </div>
                                                 ${h.evidenceText ? `
                                                     <p class="text-[11px] text-slate-700 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/70">
-                                                        <strong class="text-violet-800">Pernyataan Teks:</strong> ${escapeHtml(h.evidenceText)}
+                                                        <strong class="text-violet-800">Pernyataan:</strong> ${escapeHtml(h.evidenceText)}
                                                     </p>
                                                 ` : ''}
                                                 ${h.evidenceAudioUrl ? `
                                                     <div class="space-y-1">
-                                                        <p class="text-[10px] font-bold text-slate-500">Bukti Audio: ${escapeHtml(h.evidenceAudioName || 'Rekaman Pernyataan')}</p>
+                                                        <p class="text-[10px] font-bold text-slate-500">Audio: ${escapeHtml(h.evidenceAudioName || 'Rekaman Pernyataan')}</p>
                                                         <audio controls src="${h.evidenceAudioUrl}" class="w-full h-8"></audio>
                                                     </div>
                                                 ` : ''}
                                                 ${h.evidenceImageUrl ? `
                                                     <div class="space-y-1">
-                                                        <p class="text-[10px] font-bold text-slate-500">Bukti Gambar: ${escapeHtml(h.evidenceImageName || 'Lampiran Gambar')}</p>
+                                                        <p class="text-[10px] font-bold text-slate-500">Gambar: ${escapeHtml(h.evidenceImageName || 'Lampiran Gambar')}</p>
                                                         <img src="${h.evidenceImageUrl}" alt="${escapeHtml(h.evidenceImageName || 'Bukti gambar')}" class="max-h-40 rounded-xl border border-slate-200 object-contain bg-white">
                                                     </div>
                                                 ` : ''}
@@ -1494,11 +1511,16 @@
         function openPointInputModal(preselectedStudentId = '') {
             resetPointEvidenceDraft();
             const categories = state.data.pointCategories || [];
+            const selectedStudent = (state.data.students || []).find(s => s.id === preselectedStudentId);
+            const initialStudentText = selectedStudent
+                ? `${selectedStudent.name} — ${selectedStudent.className} (${selectedStudent.nis})`
+                : '';
+
             const html = `
                 <form onsubmit="submitPointForm(event)" class="space-y-3">
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Cari Siswa (Nama / Kelas / NISN)</label>
-                        <input type="text" id="point-student-search" list="point-student-suggestions" required placeholder="Ketik nama atau kelas siswa..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Siswa (Nama / Kelas / NIS)</label>
+                        <input type="text" id="point-student-search" list="point-student-suggestions" required value="${escapeHtml(initialStudentText)}" placeholder="Ketik nama atau kelas siswa..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         <datalist id="point-student-suggestions">
                             ${(state.data.students || []).map(s => `<option value="${escapeHtml(s.name)} — ${escapeHtml(s.className)} (${escapeHtml(s.nis)})"></option>`).join('')}
                         </datalist>
@@ -1525,13 +1547,13 @@
                         </div>
 
                         <div>
-                            <label class="block text-[11px] font-bold text-slate-700 mb-1">1. Pernyataan Teks</label>
-                            <textarea id="point-evidence-text" rows="2" placeholder="Tuliskan pernyataan siswa, saksi, atau kronologi singkat..." class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold"></textarea>
+                            <label class="block text-[11px] font-bold text-slate-700 mb-1">Pernyataan Teks</label>
+                            <textarea id="point-evidence-text" rows="2" placeholder="Tuliskan pernyataan siswa atau catatan bukti..." class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold"></textarea>
                         </div>
 
                         <div class="space-y-1.5">
                             <div class="flex items-center justify-between gap-2 flex-wrap">
-                                <label class="block text-[11px] font-bold text-slate-700">2. Bukti Audio (Rekam / Unggah File)</label>
+                                <label class="block text-[11px] font-bold text-slate-700">Bukti Audio</label>
                                 <div class="flex items-center gap-1.5">
                                     <button type="button" id="btn-record-point-audio" onclick="togglePointAudioRecording()" class="px-2.5 py-1 rounded-lg bg-violet-600 text-white text-[11px] font-bold hover:bg-violet-700 cursor-pointer">Rekam Audio</button>
                                     <button type="button" onclick="clearPointAudioEvidence()" class="px-2.5 py-1 rounded-lg bg-white text-slate-600 border border-slate-200 text-[11px] font-bold hover:bg-slate-100 cursor-pointer">Hapus Audio</button>
@@ -1544,7 +1566,7 @@
 
                         <div class="space-y-1.5">
                             <div class="flex items-center justify-between gap-2">
-                                <label class="block text-[11px] font-bold text-slate-700">3. Bukti Gambar (Foto / Tangkap Layar, Maks 2 MB)</label>
+                                <label class="block text-[11px] font-bold text-slate-700">Bukti Gambar (Maks 2 MB)</label>
                                 <button type="button" onclick="clearPointImageEvidence()" class="px-2.5 py-1 rounded-lg bg-white text-slate-600 border border-slate-200 text-[11px] font-bold hover:bg-slate-100 cursor-pointer">Hapus Gambar</button>
                             </div>
                             <input type="file" id="point-evidence-image-file" accept="image/*" onchange="handlePointImageUpload(event)" class="w-full text-[11px] text-slate-600">
@@ -1558,13 +1580,7 @@
                     </div>
                 </form>
             `;
-            openModal('Input Poin Siswa', html, () => {
-                if (preselectedStudentId) {
-                    const st = (state.data.students || []).find(s => s.id === preselectedStudentId);
-                    const inp = document.getElementById('point-student-search');
-                    if (st && inp) inp.value = `${st.name} — ${st.className} (${st.nis})`;
-                }
-            });
+            openModal('Catat Poin Siswa', html);
         }
 
         function refreshPointEvidenceModalPreview() {
@@ -1608,7 +1624,7 @@
             }
 
             if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-                showToast('Perekaman audio tidak didukung di browser ini. Silakan unggah file audio.', 'warning');
+                showToast('Perekaman audio tidak didukung di browser ini.', 'warning');
                 return;
             }
 
@@ -1627,15 +1643,15 @@
                         pointEvidenceDraft.audioUrl = String(reader.result || '');
                         pointEvidenceDraft.audioName = `Rekaman-${getTodayISO()}-${getNowTime().replace(':', '')}.webm`;
                         refreshPointEvidenceModalPreview();
-                        showToast('Rekaman audio pernyataan tersimpan.', 'success');
+                        showToast('Rekaman audio tersimpan.', 'success');
                     };
                     reader.readAsDataURL(blob);
                 };
                 pointAudioRecorder.start();
                 if (btn) btn.textContent = 'Stop Rekam';
-                if (statusEl) statusEl.textContent = 'Sedang merekam suara pernyataan...';
+                if (statusEl) statusEl.textContent = 'Sedang merekam suara...';
             } catch (_) {
-                showToast('Izin mikrofon ditolak atau tidak tersedia.', 'warning');
+                showToast('Izin mikrofon tidak aktif.', 'warning');
             }
         }
 
@@ -1647,7 +1663,7 @@
                 pointEvidenceDraft.audioUrl = dataUrl;
                 pointEvidenceDraft.audioName = file.name;
                 refreshPointEvidenceModalPreview();
-                showToast('File audio bukti pernyataan dilampirkan.', 'success');
+                showToast('File audio dilampirkan.', 'success');
             } catch (err) {
                 showToast(err.message, 'warning');
             }
@@ -1669,7 +1685,7 @@
                 pointEvidenceDraft.imageUrl = dataUrl;
                 pointEvidenceDraft.imageName = file.name;
                 refreshPointEvidenceModalPreview();
-                showToast('Gambar bukti pernyataan dilampirkan.', 'success');
+                showToast('Gambar bukti dilampirkan.', 'success');
             } catch (err) {
                 showToast(err.message, 'warning');
             }
@@ -1710,7 +1726,7 @@
             const rawStudent = document.getElementById('point-student-search')?.value || '';
             const student = resolveStudentFromInput(rawStudent);
             if (!student) {
-                showToast('Pilih atau ketik nama siswa yang valid.', 'warning');
+                showToast('Pilih siswa yang valid.', 'warning');
                 return;
             }
             const catId = document.getElementById('point-category-select')?.value;
@@ -1742,7 +1758,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast('Poin siswa berhasil disimpan.', 'success');
+            showToast('Poin siswa disimpan.', 'success');
         }
 
         function openStudentPointHistoryModal(studentId) {
@@ -1766,7 +1782,7 @@
                     <div class="p-3.5 rounded-2xl bg-violet-50 border border-violet-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <div>
                             <p class="text-sm font-extrabold text-slate-900">${escapeHtml(st.name)}</p>
-                            <p class="text-xs text-slate-600">${escapeHtml(st.className)} • NISN: ${escapeHtml(st.nis)}</p>
+                            <p class="text-xs text-slate-600">${escapeHtml(st.className)} • NIS: ${escapeHtml(st.nis)}</p>
                         </div>
                         <span class="px-3 py-1 rounded-full text-xs font-extrabold self-start sm:self-auto ${saldoPoin >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
                             Saldo Poin: ${saldoPoin > 0 ? '+' : ''}${saldoPoin}
@@ -1775,7 +1791,7 @@
 
                     <div class="grid grid-cols-3 gap-2.5 text-center">
                         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
-                            <p class="text-[11px] font-semibold text-slate-500">Total Riwayat</p>
+                            <p class="text-[11px] font-semibold text-slate-500">Riwayat</p>
                             <p class="text-base font-extrabold text-slate-900 mt-0.5">${history.length}</p>
                         </div>
                         <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
@@ -1806,18 +1822,18 @@
                                     ${h.note ? `<p class="text-xs text-slate-700">${escapeHtml(h.note)}</p>` : ''}
                                     ${h.evidenceText ? `
                                         <p class="text-[11px] text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/70">
-                                            <strong class="text-violet-800">Pernyataan Teks:</strong> ${escapeHtml(h.evidenceText)}
+                                            <strong class="text-violet-800">Pernyataan:</strong> ${escapeHtml(h.evidenceText)}
                                         </p>
                                     ` : ''}
                                     ${h.evidenceAudioUrl ? `
                                         <div class="space-y-1">
-                                            <p class="text-[10px] font-bold text-slate-500">Bukti Audio: ${escapeHtml(h.evidenceAudioName || 'Rekaman Pernyataan')}</p>
+                                            <p class="text-[10px] font-bold text-slate-500">Audio: ${escapeHtml(h.evidenceAudioName || 'Rekaman Pernyataan')}</p>
                                             <audio controls src="${h.evidenceAudioUrl}" class="w-full h-8"></audio>
                                         </div>
                                     ` : ''}
                                     ${h.evidenceImageUrl ? `
                                         <div class="space-y-1">
-                                            <p class="text-[10px] font-bold text-slate-500">Bukti Gambar: ${escapeHtml(h.evidenceImageName || 'Lampiran Gambar')}</p>
+                                            <p class="text-[10px] font-bold text-slate-500">Gambar: ${escapeHtml(h.evidenceImageName || 'Lampiran Gambar')}</p>
                                             <img src="${h.evidenceImageUrl}" alt="${escapeHtml(h.evidenceImageName || 'Bukti gambar')}" class="max-h-44 rounded-xl border border-slate-200 object-contain bg-slate-50 p-1">
                                         </div>
                                     ` : ''}
@@ -1825,14 +1841,14 @@
                             `;
                         }).join('') : `
                             <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500">
-                                Belum ada riwayat poin yang terdata untuk siswa ini.
+                                Belum ada riwayat poin untuk siswa ini.
                             </div>
                         `}
                     </div>
 
                     <div class="flex flex-wrap justify-between gap-2 pt-2 border-t border-slate-100">
                         <button type="button" onclick="openPointInputModal('${st.id}')" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                            + Catat Poin Baru
+                            + Catat Poin
                         </button>
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200 cursor-pointer">
                             Tutup
@@ -1846,7 +1862,7 @@
 
         function sendParentWhatsApp(studentId) {
             if (!state.isAdminUnlocked) {
-                showToast('Fitur kirim WA orang tua khusus Admin. Buka Panel Admin terlebih dahulu.', 'warning');
+                showToast('Buka menu Pengaturan terlebih dahulu untuk mengirim WA.', 'warning');
                 return;
             }
             const st = (state.data.students || []).find(s => s.id === studentId);
@@ -1857,7 +1873,7 @@
                 return;
             }
             const text = encodeURIComponent(
-                `Assalamu'alaikum Wr. Wb. Yth. Orang Tua/Wali dari ${st.name} (${st.className}, NISN ${st.nis}). Informasi rekap poin KARMA RPL ${state.data.schoolName} saat ini: ${st.points} poin.`
+                `Assalamu'alaikum Wr. Wb. Yth. Orang Tua/Wali dari ${st.name} (${st.className}, NIS ${st.nis}). Informasi poin siswa di ${state.data.schoolName} saat ini: ${st.points} poin.`
             );
             window.open(`https://wa.me/${cleanPhone}?text=${text}`, '_blank', 'noopener,noreferrer');
         }
@@ -1878,7 +1894,7 @@
                         <input type="text" id="letter-no" value="421.5/BK-RPL/012/SMKN-KSL/2026" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Penandatangan</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Penandatangan</label>
                         <select id="letter-sig-preset" onchange="applySignatoryPreset()" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             ${sigs.map((s, i) => `<option value="${i}">${escapeHtml(s.role)} — ${escapeHtml(s.name)}</option>`).join('')}
                         </select>
@@ -1889,7 +1905,7 @@
                             <input type="text" id="letter-sig-role" value="${escapeHtml(defaultSig.role)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Nama Penandatangan</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Nama</label>
                             <input type="text" id="letter-sig-name" value="${escapeHtml(defaultSig.name)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
@@ -1899,11 +1915,11 @@
                     </div>
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Cetak Surat (A4)</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Cetak</button>
                     </div>
                 </form>
             `;
-            openModal('Cetak Surat Pemberitahuan / Panggilan Orang Tua', html);
+            openModal('Surat Orang Tua', html);
         }
 
         function applySignatoryPreset() {
@@ -1965,7 +1981,7 @@
                         <div class="pl-4 space-y-1">
                             <p>Nama Siswa : <strong>${escapeHtml(st.name)}</strong></p>
                             <p>Kelas      : <strong>${escapeHtml(st.className)}</strong></p>
-                            <p>NISN       : <strong>${escapeHtml(st.nis)}</strong></p>
+                            <p>NIS        : <strong>${escapeHtml(st.nis)}</strong></p>
                             <p>Saldo Poin : <strong>${Number(st.points || 0)} Poin</strong></p>
                         </div>
 
@@ -2012,13 +2028,13 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">PKL / Prakerin</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Periode PKL, mitra industri, penilaian 8 aspek &amp; sertifikat PKL</p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">PKL</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Penempatan industri, penilaian PKL, dan sertifikat siswa</p>
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="openAddDudiModal()" class="px-4 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">+ Tambah Mitra</button>
-                        <button type="button" onclick="openSendPklToIndustryModal()" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim Form Nilai &amp; Sertifikat</button>
-                        <button type="button" onclick="openAssignPklModal()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">+ Plot Siswa PKL</button>
+                        <button type="button" onclick="openAddDudiModal()" class="px-4 py-2.5 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">+ Tambah Mitra</button>
+                        <button type="button" onclick="openSendPklToIndustryModal()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim ke Industri</button>
+                        <button type="button" onclick="openAssignPklModal()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">+ Tambah Peserta</button>
                     </div>
                 </div>
 
@@ -2029,7 +2045,7 @@
                         <option value="Selesai" ${state.pklStatus === 'Selesai' ? 'selected' : ''}>Selesai</option>
                     </select>
                     <select onchange="state.pklPeriod = this.value; renderShell();" class="px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
-                        <option value="ALL">Semua Tahun Ajaran PKL</option>
+                        <option value="ALL">Semua Tahun Pelajaran</option>
                         ${periods.map(per => `<option value="${escapeHtml(per)}" ${state.pklPeriod === per ? 'selected' : ''}>${escapeHtml(per)}</option>`).join('')}
                     </select>
                     <input type="text" value="${escapeHtml(state.pklSearch)}" oninput="state.pklSearch = this.value; renderShell();" placeholder="Cari siswa, kelas, atau industri..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
@@ -2041,7 +2057,7 @@
                         const dudi = (state.data.dudiPartners || []).find(d => d.id === p.dudiId);
                         const grade = getGradeFromScore(p.score);
                         return `
-                            <div class="bg-white rounded-3xl border border-violet-100 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                            <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                                 <div class="space-y-1">
                                     <div class="flex items-center gap-2 flex-wrap">
                                         <h3 class="text-sm sm:text-base font-extrabold text-slate-900">${escapeHtml(st?.name || 'Siswa')}</h3>
@@ -2054,8 +2070,8 @@
                                 </div>
                                 <div class="flex flex-wrap gap-2 shrink-0">
                                     <button type="button" onclick="openSendPklToIndustryModal('${p.id}')" class="px-3.5 py-2 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-extrabold hover:bg-emerald-100 cursor-pointer">Kirim Industri</button>
-                                    <button type="button" onclick="openPklAssessmentModal('${p.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Form Penilaian</button>
-                                    <button type="button" onclick="openPklCertificateModal('${p.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">Cetak Sertifikat (A4)</button>
+                                    <button type="button" onclick="openPklAssessmentModal('${p.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Nilai PKL</button>
+                                    <button type="button" onclick="openPklCertificateModal('${p.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">Cetak Sertifikat</button>
                                 </div>
                             </div>
                         `;
@@ -2083,7 +2099,7 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">No. WA / Kontak Industri (Opsional)</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">No. WA Industri (Opsional)</label>
                             <input type="text" id="dudi-phone" placeholder="62812..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
@@ -2101,7 +2117,7 @@
                     </div>
                 </form>
             `;
-            openModal('Tambah Mitra Industri PKL', html);
+            openModal('Tambah Mitra Industri', html);
         }
 
         function buildIndustryPklPayload(dudiId, singlePklId = null) {
@@ -2116,7 +2132,7 @@
                 const scoreVal = Number(p.score || 0);
                 const grade = getGradeFromScore(scoreVal);
                 const certNo = p.certificateNo || generateNextPklCertificateNo(p);
-                return `${idx + 1}. ${st.name || 'Siswa'} (${st.className || '-'}, NISN: ${st.nis || '-'}) | Periode: ${formatDateIndo(p.startDate)} s.d. ${formatDateIndo(p.endDate)} | Nilai: ${scoreVal} (${grade}) | Status: ${p.status || 'Aktif'} | No. Sertifikat: ${certNo}`;
+                return `${idx + 1}. ${st.name || 'Siswa'} (${st.className || '-'}, NIS: ${st.nis || '-'}) | Periode: ${formatDateIndo(p.startDate)} s.d. ${formatDateIndo(p.endDate)} | Nilai: ${scoreVal} (${grade}) | Status: ${p.status || 'Aktif'} | No. Sertifikat: ${certNo}`;
             });
 
             const messageText = [
@@ -2125,9 +2141,7 @@
                 `Tanggal: ${formatDateIndo(getTodayISO())}`,
                 ``,
                 `Berikut rekap data PKL / Sertifikat siswa kami:`,
-                lines.length ? lines.join('\n') : '- Belum ada peserta PKL terdaftar pada industri ini.',
-                ``,
-                `Catatan: Dokumen sertifikat (A4 Landscape) dapat dicetak/diunduh PDF melalui sistem KARMA RPL.`
+                lines.length ? lines.join('\n') : '- Belum ada peserta PKL terdaftar pada industri ini.'
             ].join('\n');
 
             return { dudi, items, messageText };
@@ -2203,9 +2217,9 @@
             const html = `
                 <form onsubmit="submitStandaloneIndustryPacketForm(event)" class="space-y-4">
                     <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
-                        <p class="font-extrabold text-emerald-950">Form Penilaian PKL &amp; Data Sertifikat — ${escapeHtml(dudiName)}</p>
+                        <p class="font-extrabold text-emerald-950">Form Penilaian PKL &amp; Sertifikat — ${escapeHtml(dudiName)}</p>
                         <p class="text-emerald-900">Dari: <strong>${escapeHtml(schoolName)}</strong> (${escapeHtml(majorName)})</p>
-                        <p class="text-[11px] text-emerald-800">Isi nilai (0–100), kompetensi, dan data sertifikat di bawah, lalu klik tombol simpan untuk menghasilkan kode balasan yang dikirim kembali ke pihak sekolah.</p>
+                        <p class="text-[11px] text-emerald-800">Isi nilai (0–100), kompetensi, dan data sertifikat lalu simpan untuk membuat kode balasan.</p>
                     </div>
 
                     <input type="hidden" id="standalone-ind-dudi-id" value="${escapeHtml(packet.dudiId || '')}">
@@ -2213,7 +2227,7 @@
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Tempat Terbit Sertifikat</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Tempat Terbit</label>
                             <input type="text" id="standalone-ind-place" required value="${escapeHtml(defPlace)}" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
@@ -2228,11 +2242,11 @@
                             <input type="text" id="standalone-ind-sig-name" required value="${escapeHtml(defSigName)}" placeholder="Nama Pimpinan / Pembimbing" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan Penandatangan</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan</label>
                             <input type="text" id="standalone-ind-sig-role" required value="${escapeHtml(defSigRole)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">NIP (isi "-" jika kosong)</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">NIP (atau -)</label>
                             <input type="text" id="standalone-ind-sig-nip" value="${escapeHtml(defSigNip)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
@@ -2250,7 +2264,7 @@
                                      data-start-date="${escapeHtml(st.startDate || '')}"
                                      data-end-date="${escapeHtml(st.endDate || '')}">
                                     <div class="flex items-center justify-between gap-2 flex-wrap">
-                                        <p class="text-xs font-extrabold text-slate-900">${idx + 1}. ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')} • NISN: ${escapeHtml(st.nisn || '-')})</p>
+                                        <p class="text-xs font-extrabold text-slate-900">${idx + 1}. ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')} • NIS: ${escapeHtml(st.nisn || '-')})</p>
                                         <span class="text-[11px] font-bold text-violet-700">Periode: ${formatDateIndo(st.startDate)} s.d. ${formatDateIndo(st.endDate)}</span>
                                     </div>
 
@@ -2260,8 +2274,8 @@
                                     </div>
 
                                     <div>
-                                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan pada Sertifikat</label>
-                                        <input type="text" class="standalone-competencies w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold" value="${escapeHtml(st.competencies || '')}" placeholder="Contoh: Perancangan antarmuka web responsif, REST API, Git...">
+                                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan</label>
+                                        <input type="text" class="standalone-competencies w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold" value="${escapeHtml(st.competencies || '')}" placeholder="Kompetensi atau pekerjaan yang diselesaikan...">
                                     </div>
 
                                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2374,7 +2388,7 @@
                 replyBox.select();
                 try { document.execCommand('copy'); } catch (_) {}
             }
-            showToast('Kode balasan form industri berhasil dibuat dan disalin.', 'success');
+            showToast('Kode balasan dibuat dan disalin.', 'success');
         }
 
         function copyStandaloneIndustryReply() {
@@ -2383,9 +2397,9 @@
             replyBox.select();
             try {
                 document.execCommand('copy');
-                showToast('Kode balasan industri disalin.', 'success');
+                showToast('Kode balasan disalin.', 'success');
             } catch (_) {
-                showToast('Salin manual kode balasan dari kotak teks.', 'warning');
+                showToast('Salin kode balasan dari kotak teks.', 'warning');
             }
         }
 
@@ -2471,47 +2485,47 @@
             const html = `
                 <div class="space-y-3">
                     <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 leading-relaxed">
-                        <strong>Alur pengisian langsung oleh industri:</strong> Kirim tautan/kode form ke industri agar pihak industri mengisi <strong>nilai 8 aspek &amp; data sertifikat</strong> sendiri, lalu tempelkan kode hasil isian industri di bawah untuk langsung diterapkan.
+                        Kirim tautan form ke industri agar nilai PKL dan data sertifikat diisi langsung oleh pihak industri, lalu terapkan kode balasannya di bawah.
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Industri Tujuan</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Industri Tujuan</label>
                             <select id="send-pkl-dudi-select" onchange="refreshSendPklPreview(${preselectedPklId ? `'${preselectedPklId}'` : 'null'})" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                                 ${dudiList.map(d => `<option value="${escapeHtml(d.id)}" ${d.id === initialDudiId ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}
                             </select>
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">No. WA Industri (Bisa Diubah)</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">No. WA Industri</label>
                             <input type="text" id="send-pkl-wa-phone" placeholder="62812..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
 
                     <div>
-                        <div class="flex items-center justify-between gap-2 mb-1">
-                            <label class="block text-xs font-bold text-slate-700">Tautan / Kode Form Nilai &amp; Sertifikat Industri</label>
+                        <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+                            <label class="block text-xs font-bold text-slate-700">Tautan Form Industri</label>
                             <div class="flex items-center gap-3">
-                                <button type="button" onclick="openIndustryFormPreviewModal(${preselectedPklId ? `'${preselectedPklId}'` : 'null'})" class="text-[11px] font-extrabold text-emerald-700 hover:underline cursor-pointer">Pratinjau Form Industri</button>
-                                <button type="button" onclick="openIndustrySelfFillForm(${preselectedPklId ? `'${preselectedPklId}'` : 'null'})" class="text-[11px] font-extrabold text-violet-700 hover:underline cursor-pointer">Isi Form Industri</button>
+                                <button type="button" onclick="openIndustryFormPreviewModal(${preselectedPklId ? `'${preselectedPklId}'` : 'null'})" class="text-[11px] font-extrabold text-emerald-700 hover:underline cursor-pointer">Pratinjau Form</button>
+                                <button type="button" onclick="openIndustrySelfFillForm(${preselectedPklId ? `'${preselectedPklId}'` : 'null'})" class="text-[11px] font-extrabold text-violet-700 hover:underline cursor-pointer">Isi Form</button>
                             </div>
                         </div>
-                        <div class="flex gap-2">
+                        <div class="flex flex-col sm:flex-row gap-2">
                             <input type="text" id="send-pkl-form-link" readonly class="flex-1 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-mono text-slate-700">
-                            <button type="button" onclick="copyIndustryFormLink()" class="px-3 py-2 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer shrink-0">Salin Link Form</button>
+                            <button type="button" onclick="copyIndustryFormLink()" class="px-3.5 py-2 rounded-xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer shrink-0">Salin Link</button>
                         </div>
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Pesan Kirim ke Industri</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Pesan Kirim</label>
                         <textarea id="send-pkl-message-box" rows="5" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-medium leading-relaxed"></textarea>
                     </div>
 
                     <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                        <label class="block text-xs font-extrabold text-slate-800">Terima / Terapkan Hasil Isian Nilai &amp; Sertifikat dari Industri</label>
-                        <textarea id="industry-response-code-input" rows="2" placeholder="Tempelkan kode balasan / hasil form yang dikirim balik oleh industri di sini..." class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-mono"></textarea>
-                        <div class="flex items-center justify-between gap-2">
+                        <label class="block text-xs font-extrabold text-slate-800">Terapkan Kode Balasan Industri</label>
+                        <textarea id="industry-response-code-input" rows="2" placeholder="Tempelkan kode balasan dari industri di sini..." class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-mono"></textarea>
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
                             <span id="send-pkl-status-note" class="text-[11px] text-slate-500"></span>
-                            <button type="button" onclick="applyIndustrySubmittedForm()" class="px-3.5 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer shrink-0">Terapkan Hasil Industri</button>
+                            <button type="button" onclick="applyIndustrySubmittedForm()" class="px-3.5 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer shrink-0">Terapkan Hasil</button>
                         </div>
                     </div>
 
@@ -2523,13 +2537,13 @@
                         </div>
                         <div class="flex gap-2">
                             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Tutup</button>
-                            <button type="button" onclick="sendPklViaWhatsApp()" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim via WhatsApp</button>
+                            <button type="button" onclick="sendPklViaWhatsApp()" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim WA</button>
                         </div>
                     </div>
                 </div>
             `;
 
-            openModal('Kirim Form Nilai & Sertifikat ke Industri', html, () => {
+            openModal('Kirim ke Industri', html, () => {
                 refreshSendPklPreview(preselectedPklId);
             });
         }
@@ -2555,7 +2569,7 @@
             const studentSummary = items.length
                 ? items.map((p, idx) => {
                     const st = (state.data.students || []).find(s => s.id === p.studentId) || {};
-                    return `${idx + 1}. ${st.name || 'Siswa'} (${st.className || '-'}, NISN ${st.nis || '-'})`;
+                    return `${idx + 1}. ${st.name || 'Siswa'} (${st.className || '-'}, NIS ${st.nis || '-'})`;
                 }).join('\n')
                 : '- Belum ada peserta PKL terdaftar pada industri ini.';
 
@@ -2563,10 +2577,10 @@
                 `Yth. Pimpinan / Pembimbing Industri *${dudi.name || 'Mitra Industri'}*`,
                 `Dari: *${state.data.schoolName}* (${state.data.majorName})`,
                 ``,
-                `Mohon berkenan mengisi langsung *Form Nilai PKL & Data Sertifikat* untuk peserta berikut agar tidak terjadi kekeliruan input:`,
+                `Mohon berkenan mengisi form penilaian PKL dan data sertifikat untuk peserta berikut:`,
                 studentSummary,
                 ``,
-                `Akses Form Nilai & Sertifikat:`,
+                `Tautan Form:`,
                 shareLink
             ].join('\n');
 
@@ -2582,9 +2596,9 @@
             linkInp.select();
             try {
                 document.execCommand('copy');
-                showToast('Tautan/kode form industri disalin.', 'success');
+                showToast('Tautan form disalin.', 'success');
             } catch (_) {
-                showToast('Salin manual tautan/kode form industri.', 'warning');
+                showToast('Salin tautan dari kotak teks.', 'warning');
             }
         }
 
@@ -2609,17 +2623,17 @@
                 <form onsubmit="submitIndustrySelfFillForm(event, '${dudi.id || ''}', ${singlePklId ? `'${singlePklId}'` : 'null'})" class="space-y-4">
                     <div class="p-3.5 rounded-2xl bg-violet-50 border border-violet-100 text-xs space-y-0.5">
                         <p class="font-extrabold text-slate-900">Form Penilaian &amp; Sertifikat Industri — ${escapeHtml(dudi.name || 'Mitra Industri')}</p>
-                        <p class="text-slate-600">Diisi oleh pihak industri (${escapeHtml(state.data.schoolName)} • ${escapeHtml(state.data.majorName)})</p>
+                        <p class="text-slate-600">${escapeHtml(state.data.schoolName)} • ${escapeHtml(state.data.majorName)}</p>
                     </div>
 
                     <div class="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/40 space-y-3">
                         <div class="flex items-center justify-between gap-2">
-                            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">BAGIAN SERTIFIKAT (UMUM)</span>
-                            <span class="text-[11px] text-slate-500">Digunakan untuk pencetakan sertifikat PKL</span>
+                            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-extrabold">DATA SERTIFIKAT</span>
+                            <span class="text-[11px] text-slate-500">Digunakan pada sertifikat siswa</span>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">Tempat Terbit Sertifikat</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Tempat Terbit</label>
                                 <input type="text" id="ind-form-place" required value="${escapeHtml(defPlace)}" class="w-full px-3.5 py-2 rounded-2xl bg-white border border-slate-200 text-xs font-semibold">
                             </div>
                             <div>
@@ -2630,15 +2644,15 @@
 
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">Nama Penandatangan Sertifikat</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Nama Penandatangan</label>
                                 <input type="text" id="ind-form-sig-name" required value="${escapeHtml(defSigName)}" placeholder="Nama Pimpinan/Pembimbing" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold">
                             </div>
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan Penandatangan</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan</label>
                                 <input type="text" id="ind-form-sig-role" required value="${escapeHtml(defSigRole)}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold">
                             </div>
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">NIP Penandatangan (isi "-" jika kosong)</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">NIP (atau -)</label>
                                 <input type="text" id="ind-form-sig-nip" value="${escapeHtml(defSigNip)}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold">
                             </div>
                         </div>
@@ -2652,29 +2666,25 @@
                             return `
                                 <div class="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3" data-ind-pkl-id="${escapeHtml(p.id)}">
                                     <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200/80 pb-2">
-                                        <p class="text-xs font-extrabold text-slate-900">${idx + 1}. ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')} • NISN: ${escapeHtml(st.nis || '-')})</p>
+                                        <p class="text-xs font-extrabold text-slate-900">${idx + 1}. ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')} • NIS: ${escapeHtml(st.nis || '-')})</p>
                                         <span class="text-[11px] font-bold text-violet-700">Periode: ${formatDateIndo(p.startDate)} s.d. ${formatDateIndo(p.endDate)}</span>
                                     </div>
 
                                     <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80 space-y-2">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">DATA SERTIFIKAT SISWA</span>
-                                            <span class="text-[11px] text-slate-500">Tercetak pada sertifikat A4</span>
-                                        </div>
                                         <div>
                                             <label class="block text-[11px] font-bold text-slate-700 mb-1">Nomor Sertifikat</label>
                                             <input type="text" class="ind-cert-no w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold" value="${escapeHtml(certNo)}">
                                         </div>
                                         <div>
-                                            <label class="block text-[11px] font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan pada Sertifikat</label>
-                                            <input type="text" class="ind-competencies w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold" value="${escapeHtml(p.competencies || '')}" placeholder="Contoh: Perancangan antarmuka web responsif, REST API, Git...">
+                                            <label class="block text-[11px] font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan</label>
+                                            <input type="text" class="ind-competencies w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold" value="${escapeHtml(p.competencies || '')}" placeholder="Kompetensi atau pekerjaan yang diselesaikan...">
                                         </div>
                                     </div>
 
                                     <div class="p-3 rounded-xl bg-violet-50/60 border border-violet-200/80 space-y-2">
                                         <div class="flex items-center justify-between gap-2">
-                                            <span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-extrabold">PENILAIAN PKL (8 ASPEK)</span>
-                                            <span class="text-[11px] font-bold text-slate-600">Skala nilai 0–100</span>
+                                            <span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-extrabold">PENILAIAN 8 ASPEK</span>
+                                            <span class="text-[11px] font-bold text-slate-600">Nilai 0–100</span>
                                         </div>
                                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                             ${PKL_ASSESSMENT_ASPECTS.map(asp => {
@@ -2695,7 +2705,7 @@
 
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="openSendPklToIndustryModal(${singlePklId ? `'${singlePklId}'` : 'null'})" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Kembali</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Simpan &amp; Buat Kode Balasan Industri</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Simpan &amp; Buat Kode Balasan</button>
                     </div>
                 </form>
             `;
@@ -2722,23 +2732,23 @@
             const html = `
                 <div class="space-y-4 text-xs">
                     <div class="p-3.5 rounded-2xl bg-slate-900 text-white space-y-1">
-                        <p class="text-[10px] uppercase tracking-wider font-extrabold text-emerald-300">Tampilan Form yang Diterima &amp; Diisi Pihak Industri</p>
-                        <h4 class="text-sm font-extrabold">Form Penilaian PKL &amp; Data Sertifikat — ${escapeHtml(dudi.name || 'Mitra Industri')}</h4>
+                        <p class="text-[10px] uppercase tracking-wider font-extrabold text-emerald-300">Pratinjau Form Industri</p>
+                        <h4 class="text-sm font-extrabold">${escapeHtml(dudi.name || 'Mitra Industri')}</h4>
                         <p class="text-[11px] text-slate-300">${escapeHtml(state.data.schoolName)} • ${escapeHtml(state.data.majorName)}</p>
                     </div>
 
                     <div class="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 space-y-2">
-                        <p class="font-extrabold text-slate-800">A. Identitas Peserta PKL (${items.length} siswa pada paket ini)</p>
+                        <p class="font-extrabold text-slate-800">Identitas Peserta (${items.length} siswa)</p>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700">
-                            <p>• Nama Siswa: <strong>${escapeHtml(sampleSt.name || '-')}</strong></p>
-                            <p>• Kelas / NISN: <strong>${escapeHtml(sampleSt.className || '-')} / ${escapeHtml(sampleSt.nis || '-')}</strong></p>
-                            <p>• Periode PKL: <strong>${formatDateIndo(samplePkl.startDate)} s.d. ${formatDateIndo(samplePkl.endDate)}</strong></p>
+                            <p>• Nama: <strong>${escapeHtml(sampleSt.name || '-')}</strong></p>
+                            <p>• Kelas / NIS: <strong>${escapeHtml(sampleSt.className || '-')} / ${escapeHtml(sampleSt.nis || '-')}</strong></p>
+                            <p>• Periode: <strong>${formatDateIndo(samplePkl.startDate)} s.d. ${formatDateIndo(samplePkl.endDate)}</strong></p>
                             <p>• No. Sertifikat: <strong>${escapeHtml(samplePkl.certificateNo || '421.5/PKL-RPL/001/SMKN-KSL/2026')}</strong></p>
                         </div>
                     </div>
 
                     <div class="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2">
-                        <p class="font-extrabold text-slate-800">B. Kolom Nilai 8 Aspek PKL (Skala 0–100, Diisi Industri)</p>
+                        <p class="font-extrabold text-slate-800">Aspek Penilaian (0–100)</p>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             ${PKL_ASSESSMENT_ASPECTS.map(asp => `
                                 <div class="p-2 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
@@ -2747,29 +2757,15 @@
                                 </div>
                             `).join('')}
                         </div>
-                        <p class="text-[11px] text-slate-500">Rata-rata nilai &amp; predikat (A/B/C/D/E) dihitung otomatis saat disimpan.</p>
-                    </div>
-
-                    <div class="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2">
-                        <p class="font-extrabold text-slate-800">C. Kompetensi / Pekerjaan &amp; Data Sertifikat</p>
-                        <ul class="list-disc pl-4 space-y-1 text-[11px] text-slate-700">
-                            <li><strong>Kompetensi / Pekerjaan:</strong> ${escapeHtml(samplePkl.competencies || 'Uraian pekerjaan/proyek siswa selama PKL')}</li>
-                            <li><strong>Tempat &amp; Tanggal Terbit Sertifikat:</strong> ${escapeHtml(dudi.certPlace || 'Kasomalang')}, ${formatDateIndo(dudi.certDate || getTodayISO())}</li>
-                            <li><strong>Penandatangan Sertifikat:</strong> Nama, Jabatan di Industri, dan NIP (atau "-")</li>
-                        </ul>
-                    </div>
-
-                    <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
-                        Setelah industri menekan <strong>Simpan &amp; Buat Kode Balasan Industri</strong>, sistem menghasilkan kode balasan yang dikirim/ditempel ke menu <strong>Terapkan Hasil Industri</strong> agar langsung masuk ke nilai &amp; sertifikat siswa tanpa ketik ulang.
                     </div>
 
                     <div class="flex justify-end gap-2 pt-1">
                         <button type="button" onclick="openSendPklToIndustryModal(${singlePklId ? `'${singlePklId}'` : 'null'})" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Kembali</button>
-                        <button type="button" onclick="openIndustrySelfFillForm(${singlePklId ? `'${singlePklId}'` : 'null'})" class="px-5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Coba Isi Form Industri</button>
+                        <button type="button" onclick="openIndustrySelfFillForm(${singlePklId ? `'${singlePklId}'` : 'null'})" class="px-5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Isi Form</button>
                     </div>
                 </div>
             `;
-            openModal('Pratinjau Form Nilai & Sertifikat Industri', html);
+            openModal('Pratinjau Form Industri', html);
         }
 
         function submitIndustrySelfFillForm(event, dudiId, singlePklId = null) {
@@ -2855,14 +2851,14 @@
                     try { document.execCommand('copy'); } catch (_) {}
                 }
                 renderShell();
-                showToast('Nilai & data sertifikat dari industri tersimpan dan kode balasan disalin.', 'success');
+                showToast('Nilai & sertifikat tersimpan dan kode balasan disalin.', 'success');
             }, 80);
         }
 
         function applyIndustrySubmittedForm() {
             const rawInput = document.getElementById('industry-response-code-input')?.value.trim() || '';
             if (!rawInput) {
-                showToast('Tempelkan kode hasil form dari industri terlebih dahulu.', 'warning');
+                showToast('Tempelkan kode balasan dari industri terlebih dahulu.', 'warning');
                 return;
             }
 
@@ -2873,7 +2869,7 @@
                 const decoded = decodeIndustryFormPacket(cleanedToken);
                 const list = Array.isArray(decoded?.submissions) ? decoded.submissions : [];
                 if (!list.length) {
-                    showToast('Kode hasil form tidak memuat data penilaian.', 'warning');
+                    showToast('Kode balasan tidak memuat data penilaian.', 'warning');
                     return;
                 }
 
@@ -2899,9 +2895,9 @@
                 addActivityLog(`Menerapkan ${appliedCount} hasil nilai & sertifikat dari kode balasan industri.`);
                 persistAllData();
                 renderShell();
-                showToast(`${appliedCount} data nilai & sertifikat industri berhasil diterapkan.`, 'success');
+                showToast(`${appliedCount} data industri diterapkan.`, 'success');
             } catch (_) {
-                showToast('Kode hasil form industri tidak valid atau rusak.', 'error');
+                showToast('Kode balasan industri tidak valid.', 'error');
             }
         }
 
@@ -2911,9 +2907,9 @@
             msgBox.select();
             try {
                 document.execCommand('copy');
-                showToast('Pesan ringkasan PKL disalin ke clipboard.', 'success');
+                showToast('Pesan disalin.', 'success');
             } catch (_) {
-                showToast('Tidak dapat menyalin otomatis, salin manual dari kotak teks.', 'warning');
+                showToast('Salin pesan dari kotak teks.', 'warning');
             }
         }
 
@@ -2922,7 +2918,7 @@
             const dudi = (state.data.dudiPartners || []).find(d => d.id === dudiId);
             const items = (state.data.pkl || []).filter(p => p.dudiId === dudiId);
             const rows = [
-                ['Industri', 'Nama_Siswa', 'NISN', 'Kelas', 'Mulai_PKL', 'Selesai_PKL', 'Nilai', 'Predikat', 'Status', 'No_Sertifikat'],
+                ['Industri', 'Nama_Siswa', 'NIS', 'Kelas', 'Mulai_PKL', 'Selesai_PKL', 'Nilai', 'Predikat', 'Status', 'No_Sertifikat'],
                 ...items.map(p => {
                     const st = (state.data.students || []).find(s => s.id === p.studentId) || {};
                     const scoreVal = Number(p.score || 0);
@@ -2943,7 +2939,7 @@
             const csvText = rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
             const safeSlug = String(dudi?.name || 'industri').toLowerCase().replace(/[^a-z0-9]+/g, '-');
             triggerFileDownload(csvText, `pkl-${safeSlug}-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
-            showToast('CSV data PKL industri berhasil diunduh.', 'success');
+            showToast('CSV PKL diunduh.', 'success');
         }
 
         function sendPklViaWhatsApp() {
@@ -2954,7 +2950,7 @@
             const msgText = document.getElementById('send-pkl-message-box')?.value.trim() || '';
 
             if (!msgText) {
-                showToast('Pesan pengiriman tidak boleh kosong.', 'warning');
+                showToast('Pesan tidak boleh kosong.', 'warning');
                 return;
             }
 
@@ -2970,7 +2966,7 @@
                 : `https://wa.me/?text=${encodeURIComponent(msgText)}`;
 
             window.open(waUrl, '_blank', 'noopener,noreferrer');
-            showToast('Membuka WhatsApp untuk pengiriman ke industri.', 'success');
+            showToast('Membuka WhatsApp.', 'success');
         }
 
         function openPklCertificateModal(pklId) {
@@ -2997,12 +2993,12 @@
             const html = `
                 <form onsubmit="submitPklCertificatePrint(event, '${pklItem.id}')" class="space-y-3">
                     <div class="p-3 rounded-2xl bg-violet-50 border border-violet-100 text-xs font-bold text-slate-800">
-                        ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')}) • Dunia Kerja: ${escapeHtml(dudi.name || '-')} • Nilai: ${scoreVal} (${grade})
+                        ${escapeHtml(st.name || 'Siswa')} (${escapeHtml(st.className || '-')}) • Industri: ${escapeHtml(dudi.name || '-')} • Nilai: ${scoreVal} (${grade})
                     </div>
 
                     <div>
                         <div class="flex items-center justify-between gap-2 mb-1">
-                            <label class="block text-xs font-bold text-slate-700">Nomor Sertifikat (Otomatis atau Isi Sendiri)</label>
+                            <label class="block text-xs font-bold text-slate-700">Nomor Sertifikat</label>
                             <button type="button" onclick="regeneratePklCertNoInModal('${pklItem.id}')" class="text-[11px] font-extrabold text-violet-700 hover:underline cursor-pointer">Auto No.</button>
                         </div>
                         <input type="text" id="pkl-cert-no" required value="${escapeHtml(defaultNo)}" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
@@ -3010,12 +3006,12 @@
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Tempat / Tanggal Lahir Siswa</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Tempat / Tanggal Lahir</label>
                             <input type="text" id="pkl-cert-birth" value="${escapeHtml(defaultBirth)}" placeholder="Contoh: Garut, 14 Mei 2009" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Kelas pada Sertifikat (Opsional)</label>
-                            <input type="text" id="pkl-cert-class" value="${escapeHtml(defaultClass)}" placeholder="Kosongkan jika tidak ingin ditampilkan" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Kelas pada Sertifikat</label>
+                            <input type="text" id="pkl-cert-class" value="${escapeHtml(defaultClass)}" placeholder="Kosongkan bila tidak perlu" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
 
@@ -3031,7 +3027,7 @@
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Hasil Kualitatif (Rerata Nilai Akhir: ${scoreVal})</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Predikat / Keterangan Hasil</label>
                         <input type="text" id="pkl-cert-qualitative" required value="${escapeHtml(defaultQual)}" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                     </div>
 
@@ -3041,27 +3037,27 @@
                             <input type="text" id="pkl-cert-sig-name" required value="${escapeHtml(defaultSigName)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan Penandatangan</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Jabatan</label>
                             <input type="text" id="pkl-cert-sig-role" required value="${escapeHtml(defaultSigRole)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">NIP (isi "-" jika kosong)</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">NIP (atau -)</label>
                             <input type="text" id="pkl-cert-sig-nip" value="${escapeHtml(defaultSigNip)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan (Opsional)</label>
-                        <textarea id="pkl-cert-competencies" rows="2" placeholder="Ringkasan kompetensi atau pekerjaan yang diselesaikan..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">${escapeHtml(defaultComp)}</textarea>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan</label>
+                        <textarea id="pkl-cert-competencies" rows="2" placeholder="Ringkasan kompetensi atau pekerjaan..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">${escapeHtml(defaultComp)}</textarea>
                     </div>
 
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan &amp; Cetak A4</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Cetak</button>
                     </div>
                 </form>
             `;
-            openModal('Kebutuhan Cetak Sertifikat PKL (A4 Landscape)', html);
+            openModal('Sertifikat PKL', html);
         }
 
         function regeneratePklCertNoInModal(pklId) {
@@ -3069,7 +3065,7 @@
             const inp = document.getElementById('pkl-cert-no');
             if (!pklItem || !inp) return;
             inp.value = generateNextPklCertificateNo(pklItem);
-            showToast('Nomor sertifikat otomatis diperbarui.', 'info');
+            showToast('Nomor sertifikat diperbarui.', 'info');
         }
 
         function printPklCertificateA4(pklId, opts = {}) {
@@ -3110,7 +3106,7 @@
                                 <table class="mx-auto text-xs text-[#1c252c] border-collapse">
                                     <tbody>
                                         <tr>
-                                            <td class="py-0.5 pr-3 font-semibold text-left">NISN</td>
+                                            <td class="py-0.5 pr-3 font-semibold text-left">NIS</td>
                                             <td class="py-0.5 pr-2 font-semibold">:</td>
                                             <td class="py-0.5 font-bold text-left">${escapeHtml(st.nis || '-')}</td>
                                         </tr>
@@ -3242,18 +3238,18 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Mitra Industri / Instansi</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Mitra Industri</label>
                         <select id="pkl-dudi-id" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             ${dudiList.map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join('')}
                         </select>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Tanggal Mulai PKL</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Tanggal Mulai</label>
                             <input type="date" id="pkl-start-date" required value="2026-07-01" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Tanggal Selesai PKL</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Tanggal Selesai</label>
                             <input type="date" id="pkl-end-date" required value="2026-11-30" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
@@ -3272,11 +3268,11 @@
                     </div>
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Plot PKL</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan</button>
                     </div>
                 </form>
             `;
-            openModal('Plot Siswa PKL', html);
+            openModal('Tambah Peserta PKL', html);
         }
 
         function submitAssignPkl(event) {
@@ -3307,7 +3303,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast('Plot siswa PKL berhasil disimpan.', 'success');
+            showToast('Peserta PKL ditambahkan.', 'success');
         }
 
         function openPklAssessmentModal(pklId) {
@@ -3339,27 +3335,27 @@
                     </div>
 
                     <div class="p-3 rounded-2xl bg-slate-900 text-white flex items-center justify-between text-xs">
-                        <span>Nilai Rata-Rata PKL:</span>
+                        <span>Rata-Rata Nilai PKL:</span>
                         <span id="pkl-avg-preview" class="text-sm font-extrabold text-violet-300">-</span>
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Kompetensi yang Dipelajari (Tampil pada Sertifikat)</label>
-                        <textarea id="pkl-competencies-input" rows="2" placeholder="Contoh: Perancangan antarmuka web responsif, pengembangan REST API, pengelolaan repository Git, dan pengujian aplikasi." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">${escapeHtml(pklItem.competencies || '')}</textarea>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Kompetensi / Pekerjaan</label>
+                        <textarea id="pkl-competencies-input" rows="2" placeholder="Kompetensi atau pekerjaan yang diselesaikan..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">${escapeHtml(pklItem.competencies || '')}</textarea>
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Catatan Pembimbing / Industri</label>
-                        <input type="text" id="pkl-notes-input" value="${escapeHtml(pklItem.notes || '')}" placeholder="Catatan tambahan selama PKL..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Catatan</label>
+                        <input type="text" id="pkl-notes-input" value="${escapeHtml(pklItem.notes || '')}" placeholder="Catatan tambahan..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                     </div>
 
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Penilaian PKL</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Nilai</button>
                     </div>
                 </form>
             `;
-            openModal('Form Penilaian PKL (8 Aspek)', html, updatePklAvgPreview);
+            openModal('Nilai PKL', html, updatePklAvgPreview);
         }
 
         function updatePklAvgPreview() {
@@ -3396,7 +3392,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast(`Penilaian PKL disimpan (Nilai ${avg}, Predikat ${getGradeFromScore(avg)}).`, 'success');
+            showToast(`Nilai PKL disimpan (${avg} • ${getGradeFromScore(avg)}).`, 'success');
         }
 
         function renderUkkTab(container) {
@@ -3418,11 +3414,11 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">UKK RPL</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Uji Kompetensi Keahlian per siswa/kelas, industri, penguji &amp; penilaian</p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">UKK</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Peserta, penguji, jadwal, dan hasil uji kompetensi</p>
                     </div>
-                    <button type="button" onclick="openAddUkkModal()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                        + Input Peserta UKK
+                    <button type="button" onclick="openAddUkkModal()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer self-start sm:self-auto">
+                        + Tambah Peserta
                     </button>
                 </div>
 
@@ -3448,7 +3444,7 @@
                     ${filtered.map(u => {
                         const st = (state.data.students || []).find(s => s.id === u.studentId);
                         return `
-                            <div class="bg-white rounded-3xl border border-violet-100 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                            <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                                 <div class="space-y-1">
                                     <div class="flex items-center gap-2 flex-wrap">
                                         <h3 class="text-sm sm:text-base font-extrabold text-slate-900">${escapeHtml(st?.name || 'Siswa')}</h3>
@@ -3460,7 +3456,7 @@
                                     <p class="text-xs text-slate-500">Tanggal: ${formatDateIndo(u.scheduleDate)} • TP: ${escapeHtml(u.schoolYear || '-')} • Nilai: <strong class="text-slate-800">${Number(u.score || 0)} (${getGradeFromScore(u.score)})</strong></p>
                                 </div>
                                 <div class="flex flex-wrap gap-2 shrink-0">
-                                    <button type="button" onclick="openUkkAssessmentModal('${u.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Form Penilaian</button>
+                                    <button type="button" onclick="openUkkAssessmentModal('${u.id}')" class="px-3.5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Nilai UKK</button>
                                 </div>
                             </div>
                         `;
@@ -3490,10 +3486,10 @@
                         </div>
                         <div>
                             <div class="flex items-center justify-between gap-2 mb-1">
-                                <label class="block text-xs font-bold text-slate-700">Pilih Siswa (Bisa Multi)</label>
+                                <label class="block text-xs font-bold text-slate-700">Pilih Siswa</label>
                                 <div class="flex items-center gap-2 text-[11px] font-bold">
                                     <span id="ukk-selected-count" class="text-slate-500">0 dipilih</span>
-                                    <button type="button" onclick="setAllUkkStudentsChecked(true)" class="text-violet-700 hover:underline cursor-pointer">Pilih Semua</button>
+                                    <button type="button" onclick="setAllUkkStudentsChecked(true)" class="text-violet-700 hover:underline cursor-pointer">Semua</button>
                                     <span class="text-slate-300">|</span>
                                     <button type="button" onclick="setAllUkkStudentsChecked(false)" class="text-slate-500 hover:underline cursor-pointer">Reset</button>
                                 </div>
@@ -3508,7 +3504,7 @@
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1">Penguji</label>
-                            <input type="text" id="ukk-assessor" required placeholder="Nama Penguji Eksternal & Internal" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="ukk-assessor" required placeholder="Nama Penguji" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3527,11 +3523,11 @@
                     </div>
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Peserta UKK</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan</button>
                     </div>
                 </form>
             `;
-            openModal('Input Peserta UKK (Multi Siswa per Kelas)', html, populateUkkStudentsByClass);
+            openModal('Tambah Peserta UKK', html, populateUkkStudentsByClass);
         }
 
         function populateUkkStudentsByClass() {
@@ -3552,14 +3548,12 @@
                 const labelCls = rawCls === 'ALL' ? 'Semua Kelas' : rawCls;
                 infoBox.innerHTML = `
                     <p class="font-extrabold text-violet-900">${escapeHtml(labelCls)}</p>
-                    <p class="mt-0.5">Tersedia <strong class="text-slate-800">${list.length} siswa</strong>. Centang satu atau beberapa siswa jika data UKK, soal, dan penguji sama.</p>
+                    <p class="mt-0.5">Tersedia <strong class="text-slate-800">${list.length} siswa</strong>.</p>
                 `;
             }
 
             if (!list.length) {
-                listBox.innerHTML = rawCls === 'ALL'
-                    ? '<p class="text-[11px] text-slate-500 py-2 text-center">Belum ada data siswa.</p>'
-                    : `<p class="text-[11px] text-slate-500 py-2 text-center">Tidak ada siswa di kelas ${escapeHtml(rawCls)}.</p>`;
+                listBox.innerHTML = `<p class="text-[11px] text-slate-500 py-2 text-center">Tidak ada siswa pada pilihan ini.</p>`;
                 return;
             }
 
@@ -3595,7 +3589,7 @@
                 .filter(Boolean);
 
             if (!selectedIds.length) {
-                showToast('Centang minimal satu siswa untuk dimasukkan ke UKK.', 'warning');
+                showToast('Pilih minimal satu siswa.', 'warning');
                 return;
             }
 
@@ -3626,7 +3620,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast(`${selectedIds.length} peserta UKK berhasil ditambahkan.`, 'success');
+            showToast(`${selectedIds.length} peserta UKK ditambahkan.`, 'success');
         }
 
         function openUkkAssessmentModal(ukkId) {
@@ -3641,18 +3635,18 @@
             };
 
             const criteriaList = [
-                { key: 'planning', no: 1, label: 'Perencanaan & Analisis Kebutuhan', desc: 'Rancangan arsitektur, alur proses, dan basis data.' },
-                { key: 'implementation', no: 2, label: 'Implementasi Kode & Fitur', desc: 'Ketepatan logika program, antarmuka, dan integrasi modul.' },
-                { key: 'testing', no: 3, label: 'Pengujian & Keamanan Aplikasi', desc: 'Uji coba fungsionalitas, penanganan error, dan validasi.' },
-                { key: 'presentation', no: 4, label: 'Presentasi & Dokumentasi', desc: 'Penjelasan alur kerja sistem dan kelengkapan dokumentasi.' }
+                { key: 'planning', no: 1, label: 'Perencanaan & Analisis Kebutuhan', desc: 'Rancangan alur proses dan kebutuhan sistem.' },
+                { key: 'implementation', no: 2, label: 'Implementasi Kode & Fitur', desc: 'Ketepatan logika program dan fitur.' },
+                { key: 'testing', no: 3, label: 'Pengujian & Keamanan', desc: 'Uji coba fungsi dan validasi input.' },
+                { key: 'presentation', no: 4, label: 'Presentasi & Dokumentasi', desc: 'Penjelasan hasil dan kelengkapan berkas.' }
             ];
 
             const html = `
                 <form onsubmit="submitUkkAssessment(event, '${item.id}')" class="space-y-4">
                     <div class="p-3.5 rounded-2xl bg-violet-50 border border-violet-100 text-xs space-y-1">
-                        <p class="font-extrabold text-slate-900">${escapeHtml(st?.name || 'Siswa')} (${escapeHtml(st?.className || '-')}) • NISN: ${escapeHtml(st?.nis || '-')}</p>
+                        <p class="font-extrabold text-slate-900">${escapeHtml(st?.name || 'Siswa')} (${escapeHtml(st?.className || '-')}) • NIS: ${escapeHtml(st?.nis || '-')}</p>
                         <p class="text-slate-600">Industri: <strong>${escapeHtml(item.industryName || '-')}</strong> • Penguji: <strong>${escapeHtml(item.assessor || '-')}</strong></p>
-                        <p class="text-slate-600">Soal/Kompetensi: <strong>${escapeHtml(item.scheme || '-')}</strong> • TP: ${escapeHtml(item.schoolYear || '-')}</p>
+                        <p class="text-slate-600">Soal: <strong>${escapeHtml(item.scheme || '-')}</strong> • TP: ${escapeHtml(item.schoolYear || '-')}</p>
                     </div>
 
                     <div class="space-y-2.5">
@@ -3671,13 +3665,13 @@
                     </div>
 
                     <div class="p-3 rounded-2xl bg-slate-900 text-white flex items-center justify-between text-xs">
-                        <span>Nilai Rata-Rata UKK:</span>
+                        <span>Rata-Rata Nilai UKK:</span>
                         <span id="ukk-avg-preview" class="text-sm font-extrabold text-violet-300">-</span>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Status Kelulusan UKK</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Status</label>
                             <select id="ukk-status-select" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                                 <option value="Kompeten" ${item.status === 'Kompeten' ? 'selected' : ''}>Kompeten</option>
                                 <option value="Belum Kompeten" ${item.status === 'Belum Kompeten' ? 'selected' : ''}>Belum Kompeten</option>
@@ -3686,17 +3680,17 @@
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1">Catatan Penguji</label>
-                            <input type="text" id="ukk-notes-input" value="${escapeHtml(item.notes || '')}" placeholder="Catatan hasil uji kompetensi..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="ukk-notes-input" value="${escapeHtml(item.notes || '')}" placeholder="Catatan hasil uji..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                     </div>
 
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Nilai UKK</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Nilai</button>
                     </div>
                 </form>
             `;
-            openModal('Form Penilaian UKK RPL', html, updateUkkAvgPreview);
+            openModal('Nilai UKK', html, updateUkkAvgPreview);
         }
 
         function updateUkkAvgPreview() {
@@ -3734,7 +3728,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast(`Nilai UKK disimpan (${avg} — ${item.status}).`, 'success');
+            showToast(`Nilai UKK disimpan (${avg} • ${item.status}).`, 'success');
         }
 
         function renderArchivesTab(container) {
@@ -3750,10 +3744,10 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Arsip Digital</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Dokumen kurikulum, SOP laboratorium, dan tautan berkas RPL</p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Arsip</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Dokumen kurikulum, SOP lab, dan tautan berkas</p>
                     </div>
-                    <button type="button" onclick="openAddArchiveModal()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
+                    <button type="button" onclick="openAddArchiveModal()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer self-start sm:self-auto">
                         + Tambah Arsip
                     </button>
                 </div>
@@ -3765,12 +3759,12 @@
                         <option value="SOP Lab" ${state.archiveCategory === 'SOP Lab' ? 'selected' : ''}>SOP Lab</option>
                         <option value="PKL & UKK" ${state.archiveCategory === 'PKL & UKK' ? 'selected' : ''}>PKL &amp; UKK</option>
                     </select>
-                    <input type="text" value="${escapeHtml(state.archiveSearch)}" oninput="state.archiveSearch = this.value; renderShell();" placeholder="Cari judul atau deskripsi dokumen..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                    <input type="text" value="${escapeHtml(state.archiveSearch)}" oninput="state.archiveSearch = this.value; renderShell();" placeholder="Cari judul atau keterangan..." class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                 </div>
 
                 <div class="space-y-3">
                     ${filtered.map(ar => `
-                        <div class="bg-white rounded-3xl border border-violet-100 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                             <div class="space-y-1">
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(ar.title)}</h3>
@@ -3779,7 +3773,7 @@
                                 </div>
                                 <p class="text-xs text-slate-600">${escapeHtml(ar.description || '-')}</p>
                             </div>
-                            ${ar.driveUrl ? `<a href="${escapeHtml(ar.driveUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 shrink-0">Buka Tautan</a>` : ''}
+                            ${ar.driveUrl ? `<a href="${escapeHtml(ar.driveUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 shrink-0 self-start sm:self-auto">Buka Tautan</a>` : ''}
                         </div>
                     `).join('')}
                 </div>
@@ -3808,20 +3802,20 @@
                         </div>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Tautan Google Drive / Dokumen (Opsional)</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Tautan Dokumen (Opsional)</label>
                         <input type="url" id="ar-url" placeholder="https://drive.google.com/..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">Deskripsi</label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Keterangan</label>
                         <textarea id="ar-desc" rows="2" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold"></textarea>
                     </div>
                     <div class="flex justify-end gap-2 pt-2">
                         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Batal</button>
-                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Arsip</button>
+                        <button type="submit" class="px-5 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan</button>
                     </div>
                 </form>
             `;
-            openModal('Tambah Arsip Digital', html);
+            openModal('Tambah Arsip', html);
         }
 
         function submitAddArchive(event) {
@@ -3848,7 +3842,7 @@
             persistAllData();
             closeModal();
             renderShell();
-            showToast('Arsip digital ditambahkan.', 'success');
+            showToast('Arsip ditambahkan.', 'success');
         }
 
         function renderReportsTab(container) {
@@ -3916,22 +3910,22 @@
             container.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Laporan / Rekap</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Rekap per bagian • Periode: <strong>${escapeHtml(periodLabel)}</strong></p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Laporan</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Rekap data per bagian • Periode: <strong>${escapeHtml(periodLabel)}</strong></p>
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="exportAllReportsCsv()" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                            Export CSV
+                        <button type="button" onclick="exportAllReportsCsv()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
+                            Unduh CSV
                         </button>
-                        <button type="button" onclick="printAllReportsA4()" class="px-4 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">
-                            Cetak A4
+                        <button type="button" onclick="printAllReportsA4()" class="px-4 py-2.5 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">
+                            Cetak
                         </button>
                     </div>
                 </div>
 
-                <div class="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-violet-100 w-fit">
+                <div class="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-violet-100 w-full sm:w-fit">
                     ${subTabs.map(tab => `
-                        <button type="button" onclick="state.reportSubTab = '${tab.id}'; state.reportSectionFilter = '${tab.id === 'overview' ? 'ALL' : tab.id}'; renderShell();" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                        <button type="button" onclick="state.reportSubTab = '${tab.id}'; state.reportSectionFilter = '${tab.id === 'overview' ? 'ALL' : tab.id}'; renderShell();" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
                             subTab === tab.id
                                 ? 'bg-violet-600 text-white'
                                 : 'text-slate-600 hover:bg-violet-50'
@@ -3942,11 +3936,11 @@
                 </div>
 
                 <div class="bg-white rounded-3xl border border-violet-100 p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <select onchange="state.reportClassFilter = this.value; renderShell();" class="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+                    <select onchange="state.reportClassFilter = this.value; renderShell();" class="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
                         <option value="ALL">Semua Kelas</option>
                         ${(state.data.classes || []).map(c => `<option value="${escapeHtml(c)}" ${classFilter === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
                     </select>
-                    <select onchange="state.reportPeriodFilter = this.value; renderShell();" class="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+                    <select onchange="state.reportPeriodFilter = this.value; renderShell();" class="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
                         <option value="ALL" ${periodFilter === 'ALL' ? 'selected' : ''}>Periode: Semua Waktu</option>
                         <option value="WEEK" ${periodFilter === 'WEEK' ? 'selected' : ''}>Periode: Minggu Ini</option>
                         <option value="MONTH" ${periodFilter === 'MONTH' ? 'selected' : ''}>Periode: Bulan Ini</option>
@@ -3980,26 +3974,26 @@
                     </div>
 
                     <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-2.5">
-                        <h3 class="text-sm font-extrabold text-slate-900">Ringkasan per Modul</h3>
+                        <h3 class="text-sm font-extrabold text-slate-900">Ringkasan per Bagian</h3>
                         <div class="divide-y divide-slate-100 text-xs">
-                            <div class="py-2.5 flex items-center justify-between gap-2">
+                            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                                 <span class="font-bold text-slate-700">Absensi (${escapeHtml(periodLabel)})</span>
                                 <span class="text-slate-600">Hadir <strong>${hadirCount}</strong> • Izin <strong>${izinCount}</strong> • Sakit <strong>${sakitCount}</strong> • Alpha <strong>${alphaCount}</strong></span>
                             </div>
-                            <div class="py-2.5 flex items-center justify-between gap-2">
+                            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                                 <span class="font-bold text-slate-700">Poin Siswa (${escapeHtml(periodLabel)})</span>
                                 <span class="text-slate-600"><strong>${filteredStudents.length}</strong> siswa • <strong>${filteredPointsHistory.length}</strong> transaksi</span>
                             </div>
-                            <div class="py-2.5 flex items-center justify-between gap-2">
-                                <span class="font-bold text-slate-700">PKL / Prakerin</span>
+                            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                <span class="font-bold text-slate-700">PKL</span>
                                 <span class="text-slate-600"><strong>${filteredPkl.length}</strong> data • Selesai <strong>${pklSelesaiCount}</strong> • Rata-rata <strong>${avgPklScore}</strong></span>
                             </div>
-                            <div class="py-2.5 flex items-center justify-between gap-2">
-                                <span class="font-bold text-slate-700">UKK RPL</span>
+                            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                <span class="font-bold text-slate-700">UKK</span>
                                 <span class="text-slate-600"><strong>${filteredUkk.length}</strong> peserta • Kompeten <strong>${ukkKompetenCount}</strong> • Rata-rata <strong>${avgUkkScore}</strong></span>
                             </div>
-                            <div class="py-2.5 flex items-center justify-between gap-2">
-                                <span class="font-bold text-slate-700">Arsip Digital</span>
+                            <div class="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                                <span class="font-bold text-slate-700">Arsip</span>
                                 <span class="text-slate-600"><strong>${archives.length}</strong> dokumen</span>
                             </div>
                         </div>
@@ -4023,7 +4017,7 @@
                                         <span class="font-extrabold text-violet-700">${escapeHtml(a.status)}</span>
                                     </div>
                                 `;
-                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data absensi pada filter ini.</p>'}
+                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data absensi.</p>'}
                         </div>
                     </div>
                 ` : ''}
@@ -4040,7 +4034,7 @@
                                     <tr class="border-b border-slate-200 text-slate-500">
                                         <th class="py-2 pr-3 font-bold">Nama</th>
                                         <th class="py-2 px-3 font-bold">Kelas</th>
-                                        <th class="py-2 px-3 font-bold">NISN</th>
+                                        <th class="py-2 px-3 font-bold">NIS</th>
                                         <th class="py-2 px-3 font-bold text-right">Perubahan</th>
                                         <th class="py-2 pl-3 font-bold text-right">Saldo</th>
                                     </tr>
@@ -4081,7 +4075,7 @@
                                         <span class="font-extrabold text-violet-700">${Number(p.score || 0)} (${getGradeFromScore(p.score)}) • ${escapeHtml(p.status)}</span>
                                     </div>
                                 `;
-                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data PKL pada filter ini.</p>'}
+                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data PKL.</p>'}
                         </div>
                     </div>
                 ` : ''}
@@ -4101,21 +4095,21 @@
                                         <span class="font-extrabold text-slate-800">${Number(u.score || 0)} • ${escapeHtml(u.status)}</span>
                                     </div>
                                 `;
-                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data UKK pada filter ini.</p>'}
+                            }).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada data UKK.</p>'}
                         </div>
                     </div>
                 ` : ''}
 
                 ${showArchives ? `
                     <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Rekap Arsip Digital (${archives.length})</h3>
+                        <h3 class="text-sm font-extrabold text-slate-900">Rekap Arsip (${archives.length})</h3>
                         <div class="divide-y divide-slate-100">
                             ${archives.length ? archives.map(ar => `
                                 <div class="py-2 flex items-center justify-between gap-2 text-xs">
                                     <span class="font-bold text-slate-800">${escapeHtml(ar.title)}</span>
                                     <span class="text-slate-500 font-semibold">${escapeHtml(ar.category)} • ${escapeHtml(ar.year || '-')}</span>
                                 </div>
-                            `).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada arsip dokumen.</p>'}
+                            `).join('') : '<p class="text-xs text-slate-500 py-2">Belum ada arsip.</p>'}
                         </div>
                     </div>
                 ` : ''}
@@ -4145,7 +4139,7 @@
                 });
 
             const rows = [
-                ['Modul', 'Kelas_Filter', 'Periode', 'Nama_Siswa', 'Kelas', 'NISN', 'Keterangan_Utama', 'Nilai_atau_Poin', 'Status']
+                ['Bagian', 'Kelas_Filter', 'Periode', 'Nama', 'Kelas', 'NIS', 'Keterangan', 'Nilai_atau_Poin', 'Status']
             ];
 
             if (showAttendance) {
@@ -4196,15 +4190,15 @@
 
             if (showArchives) {
                 (state.data.archives || []).forEach(ar => {
-                    rows.push(['Arsip Digital', classFilter, 'Semua Waktu', ar.title || '-', '-', '-', `${ar.category || '-'} (${ar.year || '-'})`, '', ar.driveUrl || 'Dokumen']);
+                    rows.push(['Arsip', classFilter, 'Semua Waktu', ar.title || '-', '-', '-', `${ar.category || '-'} (${ar.year || '-'})`, '', ar.driveUrl || 'Dokumen']);
                 });
             }
 
             const csvText = rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
-            const sectionSlug = sectionFilter === 'ALL' ? 'semua-modul' : sectionFilter;
+            const sectionSlug = sectionFilter === 'ALL' ? 'semua' : sectionFilter;
             const classSlug = classFilter === 'ALL' ? 'semua-kelas' : classFilter.toLowerCase().replace(/\s+/g, '-');
-            triggerFileDownload(csvText, `rekap-${sectionSlug}-${classSlug}-${periodFilter.toLowerCase()}-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
-            showToast(`Export CSV (${sectionSlug} • ${classFilter}) berhasil.`, 'success');
+            triggerFileDownload(csvText, `laporan-${sectionSlug}-${classSlug}-${periodFilter.toLowerCase()}-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
+            showToast('CSV laporan berhasil diunduh.', 'success');
         }
 
         function printAllReportsA4() {
@@ -4244,12 +4238,12 @@
             const isTruncatedStudents = students.length > displayedStudents.length;
 
             const sectionNames = {
-                ALL: 'Semua Modul',
+                ALL: 'Semua Bagian',
                 attendance: 'Absensi',
                 points: 'Poin Siswa',
-                pkl: 'PKL / Prakerin',
-                ukk: 'UKK RPL',
-                archives: 'Arsip Digital'
+                pkl: 'PKL',
+                ukk: 'UKK',
+                archives: 'Arsip'
             };
 
             printArea.innerHTML = `
@@ -4258,7 +4252,7 @@
                         <h2 class="text-base font-extrabold">LAPORAN REKAPITULASI KARMA RPL</h2>
                         <p class="text-xs text-slate-600">
                             ${escapeHtml(state.data.schoolName)} • Kelas: <strong>${escapeHtml(classFilter === 'ALL' ? 'Semua Kelas' : classFilter)}</strong> •
-                            Modul: <strong>${escapeHtml(sectionNames[sectionFilter] || 'Semua Modul')}</strong> •
+                            Bagian: <strong>${escapeHtml(sectionNames[sectionFilter] || 'Semua Bagian')}</strong> •
                             Periode: <strong>${escapeHtml(periodLabel)}</strong> • ${formatDateIndo(getTodayISO())}
                         </p>
                     </div>
@@ -4277,14 +4271,14 @@
                         <div class="space-y-1.5">
                             <div class="flex items-center justify-between text-[11px]">
                                 <h3 class="font-extrabold uppercase text-slate-700">Rekap Siswa &amp; Poin (${students.length} siswa • ${escapeHtml(periodLabel)})</h3>
-                                ${isTruncatedStudents ? `<span class="text-slate-500">Menampilkan ${displayedStudents.length} pertama (filter kelas untuk detail penuh)</span>` : ''}
+                                ${isTruncatedStudents ? `<span class="text-slate-500">Menampilkan ${displayedStudents.length} pertama</span>` : ''}
                             </div>
                             <table class="w-full text-left border-collapse text-[11px]">
                                 <thead>
                                     <tr class="border-b border-slate-300">
                                         <th class="py-1.5">Nama</th>
                                         <th class="py-1.5">Kelas</th>
-                                        <th class="py-1.5">NISN</th>
+                                        <th class="py-1.5">NIS</th>
                                         <th class="py-1.5 text-right">Perubahan (${escapeHtml(periodLabel)})</th>
                                         <th class="py-1.5 text-right">Saldo Poin</th>
                                     </tr>
@@ -4332,7 +4326,7 @@
 
                     ${showArchives ? `
                         <div class="border border-slate-200 rounded-xl p-3 text-[11px]">
-                            <p class="font-extrabold mb-1">Rekap Arsip Digital (${archives.length})</p>
+                            <p class="font-extrabold mb-1">Rekap Arsip (${archives.length})</p>
                             ${archives.slice(0, 15).map(ar => `<p>• ${escapeHtml(ar.title || '-')} — ${escapeHtml(ar.category || '-')} (${escapeHtml(ar.year || '-')})</p>`).join('') || '<p>-</p>'}
                         </div>
                     ` : ''}
@@ -4346,11 +4340,11 @@
             if (!state.isAdminUnlocked) {
                 container.innerHTML = `
                     <div class="max-w-md mx-auto bg-white rounded-3xl border border-violet-100 p-6 space-y-4">
-                        <h2 class="text-lg font-extrabold text-slate-900">Akses Panel Admin KARMA</h2>
-                        <p class="text-xs text-slate-500">Masukkan PIN Admin (default: <span class="font-bold text-slate-700">${escapeHtml(state.data.adminPin)}</span>) untuk mengelola data master, kop surat, dan backup.</p>
+                        <h2 class="text-lg font-extrabold text-slate-900">Pengaturan</h2>
+                        <p class="text-xs text-slate-500">Masukkan PIN untuk membuka pengaturan.</p>
                         <form onsubmit="unlockAdminPanel(event)" class="space-y-3">
-                            <input type="password" id="admin-pin-input" required placeholder="Masukkan PIN Admin..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <button type="submit" class="w-full py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Buka Panel Admin</button>
+                            <input type="password" id="admin-pin-input" required placeholder="Masukkan PIN..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <button type="submit" class="w-full py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Masuk</button>
                         </form>
                     </div>
                 `;
@@ -4363,16 +4357,16 @@
                 { id: 'categories', label: 'Kategori Poin' },
                 { id: 'kop', label: 'Kop & TTD' },
                 { id: 'supabase', label: 'Supabase' },
-                { id: 'database', label: 'Backup & Data' }
+                { id: 'database', label: 'Data & Cadangan' }
             ];
 
             container.innerHTML = `
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Panel Admin KARMA</h2>
-                        <p class="text-xs sm:text-sm text-slate-500">Pengaturan data master, kategori poin, kop surat, dan cadangan data</p>
+                        <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Pengaturan</h2>
+                        <p class="text-xs sm:text-sm text-slate-500">Kelola siswa, guru, kategori poin, kop surat, dan data</p>
                     </div>
-                    <button type="button" onclick="state.isAdminUnlocked = false; renderShell();" class="px-3.5 py-2 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold hover:bg-rose-100 cursor-pointer">Kunci Panel</button>
+                    <button type="button" onclick="state.isAdminUnlocked = false; renderShell();" class="px-3.5 py-2 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold hover:bg-rose-100 cursor-pointer">Kunci</button>
                 </div>
 
                 <div class="flex flex-wrap gap-2">
@@ -4402,39 +4396,39 @@
             if (pin === String(state.data.adminPin || DEFAULT_ADMIN_PIN)) {
                 state.isAdminUnlocked = true;
                 renderShell();
-                showToast('Panel Admin terbuka.', 'success');
+                showToast('Pengaturan terbuka.', 'success');
             } else {
-                showToast('PIN Admin salah.', 'error');
+                showToast('PIN salah.', 'error');
             }
         }
 
         function renderAdminStudents(container) {
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Siswa Baru</h3>
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
+                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Siswa</h3>
                         <form onsubmit="submitAddStudent(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            <input type="text" id="stu-name" required placeholder="Nama Lengkap Siswa" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="text" id="stu-nis" required placeholder="NIS" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <select id="stu-class" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="stu-name" required placeholder="Nama Lengkap" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="stu-nis" required placeholder="NIS" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <select id="stu-class" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                                 ${(state.data.classes || []).map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
                             </select>
-                            <input type="text" id="stu-phone" placeholder="No. WA Ortu (628...)" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="stu-phone" placeholder="No. WA Ortu (628...)" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             <div class="sm:col-span-2 lg:col-span-4 flex justify-end">
                                 <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold cursor-pointer">+ Tambah Siswa</button>
                             </div>
                         </form>
                     </div>
 
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-2">
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-2">
                         <h3 class="text-sm font-extrabold text-slate-900 mb-2">Daftar Siswa (${state.data.students.length})</h3>
                         ${state.data.students.map(s => `
                             <div class="p-3 rounded-2xl border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
                                 <div>
                                     <span class="font-extrabold text-slate-900">${escapeHtml(s.name)}</span>
-                                    <span class="text-slate-500">• ${escapeHtml(s.className)} • NISN: ${escapeHtml(s.nis)} • Poin: ${s.points}</span>
+                                    <span class="text-slate-500">• ${escapeHtml(s.className)} • NIS: ${escapeHtml(s.nis)} • Poin: ${s.points}</span>
                                 </div>
-                                <button type="button" onclick="deleteStudent('${s.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer">Hapus</button>
+                                <button type="button" onclick="deleteStudent('${s.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer shrink-0">Hapus</button>
                             </div>
                         `).join('')}
                     </div>
@@ -4475,19 +4469,19 @@
         function renderAdminTeachers(container) {
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Data Guru</h3>
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
+                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Guru</h3>
                         <form onsubmit="submitAddTeacher(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <input type="text" id="tch-name" required placeholder="Nama Lengkap Guru" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="text" id="tch-nip" placeholder="NIP (kosongkan jika tidak ada)" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="text" id="tch-role" required placeholder="Jabatan / Peran" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="tch-name" required placeholder="Nama Lengkap" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="tch-nip" placeholder="NIP (kosongkan jika tidak ada)" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="tch-role" required placeholder="Jabatan / Peran" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             <div class="sm:col-span-3 flex justify-end">
                                 <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold cursor-pointer">+ Tambah Guru</button>
                             </div>
                         </form>
                     </div>
 
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-2">
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-2">
                         <h3 class="text-sm font-extrabold text-slate-900 mb-2">Daftar Guru (${state.data.teachers.length})</h3>
                         ${state.data.teachers.map(t => `
                             <div class="p-3 rounded-2xl border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
@@ -4495,7 +4489,7 @@
                                     <span class="font-extrabold text-slate-900">${escapeHtml(t.name)}</span>
                                     <span class="text-slate-500">• NIP: ${escapeHtml(formatNipDisplay(t.nip))} • ${escapeHtml(t.role)}</span>
                                 </div>
-                                <button type="button" onclick="deleteTeacher('${t.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer">Hapus</button>
+                                <button type="button" onclick="deleteTeacher('${t.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer shrink-0">Hapus</button>
                             </div>
                         `).join('')}
                     </div>
@@ -4532,22 +4526,22 @@
         function renderAdminCategories(container) {
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Kategori Poin (Prestasi / Pelanggaran)</h3>
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
+                        <h3 class="text-sm font-extrabold text-slate-900">Tambah Kategori Poin</h3>
                         <form onsubmit="submitAddPointCategory(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                            <select id="cat-type" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <select id="cat-type" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                                 <option value="Prestasi">Prestasi (+)</option>
                                 <option value="Pelanggaran">Pelanggaran (-)</option>
                             </select>
-                            <input type="text" id="cat-name" required placeholder="Nama kategori poin..." class="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="number" id="cat-points" required placeholder="Nilai poin (contoh: 15 atau -10)" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="cat-name" required placeholder="Nama kategori..." class="sm:col-span-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="number" id="cat-points" required placeholder="Nilai (misal: 15 atau -10)" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             <div class="sm:col-span-4 flex justify-end">
                                 <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold cursor-pointer">+ Simpan Kategori</button>
                             </div>
                         </form>
                     </div>
 
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-2">
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-2">
                         <h3 class="text-sm font-extrabold text-slate-900 mb-2">Daftar Kategori Poin</h3>
                         ${state.data.pointCategories.map(c => `
                             <div class="p-3 rounded-2xl border border-slate-200/80 flex items-center justify-between gap-2 text-xs">
@@ -4556,7 +4550,7 @@
                                     <span class="font-extrabold text-slate-900">${escapeHtml(c.name)}</span>
                                     <span class="font-bold ml-2 ${c.points > 0 ? 'text-emerald-700' : 'text-rose-700'}">(${c.points > 0 ? '+' : ''}${c.points})</span>
                                 </div>
-                                <button type="button" onclick="deletePointCategory('${c.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer">Hapus</button>
+                                <button type="button" onclick="deletePointCategory('${c.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer shrink-0">Hapus</button>
                             </div>
                         `).join('')}
                     </div>
@@ -4600,38 +4594,38 @@
 
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Pengaturan Kop Surat & Logo</h3>
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
+                        <h3 class="text-sm font-extrabold text-slate-900">Kop Surat &amp; Logo</h3>
                         <form onsubmit="submitLetterKopForm(event)" class="space-y-3">
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">Baris Judul Kop Surat (Satu baris per judul)</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Baris Kop Surat</label>
                                 <textarea id="kop-title-lines" rows="4" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">${escapeHtml(titleText)}</textarea>
                             </div>
                             <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">Alamat & Kontak Kop Surat</label>
+                                <label class="block text-xs font-bold text-slate-700 mb-1">Alamat &amp; Kontak</label>
                                 <input type="text" id="kop-address-line" value="${escapeHtml(kop.addressLine || '')}" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-3">
                                 <div>
-                                    <label class="block text-xs font-bold text-slate-700 mb-1">Logo Kop Surat (Maks 1 MB)</label>
+                                    <label class="block text-xs font-bold text-slate-700 mb-1">Logo (Maks 1 MB)</label>
                                     <input type="file" id="kop-logo-file" accept="image/*" class="text-xs text-slate-600">
                                 </div>
                                 ${kop.logoDataUrl ? `<button type="button" onclick="removeKopLogo()" class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold cursor-pointer">Hapus Logo</button>` : ''}
                             </div>
                             <div class="flex justify-end">
-                                <button type="submit" class="px-5 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Kop Surat</button>
+                                <button type="submit" class="px-5 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Kop</button>
                             </div>
                         </form>
                     </div>
 
-                    <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-3">
-                        <h3 class="text-sm font-extrabold text-slate-900">Daftar Penandatangan Cepat (Kesiswaan / Guru BK)</h3>
+                    <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-3">
+                        <h3 class="text-sm font-extrabold text-slate-900">Penandatangan</h3>
                         <form onsubmit="submitAddSignatory(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <input type="text" id="sig-role" required placeholder="Jabatan (misal: Guru BK)" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="text" id="sig-name" required placeholder="Nama Lengkap" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
-                            <input type="text" id="sig-nip" placeholder="NIP (kosongkan jika tidak ada)" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="sig-role" required placeholder="Jabatan" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="sig-name" required placeholder="Nama Lengkap" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
+                            <input type="text" id="sig-nip" placeholder="NIP (kosongkan jika tidak ada)" class="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                             <div class="sm:col-span-3 flex justify-end">
-                                <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold cursor-pointer">+ Tambah Penandatangan</button>
+                                <button type="submit" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-extrabold cursor-pointer">+ Tambah</button>
                             </div>
                         </form>
 
@@ -4642,7 +4636,7 @@
                                         <span class="font-extrabold text-slate-900">${escapeHtml(s.name)}</span>
                                         <span class="text-slate-500">• ${escapeHtml(s.role)} • NIP: ${escapeHtml(formatNipDisplay(s.nip))}</span>
                                     </div>
-                                    <button type="button" onclick="deleteSignatory(${idx})" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer">Hapus</button>
+                                    <button type="button" onclick="deleteSignatory(${idx})" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer shrink-0">Hapus</button>
                                 </div>
                             `).join('')}
                         </div>
@@ -4677,14 +4671,14 @@
             };
             persistAllData();
             renderShell();
-            showToast('Kop surat berhasil disimpan.', 'success');
+            showToast('Kop surat disimpan.', 'success');
         }
 
         function removeKopLogo() {
             state.data.letterKop.logoDataUrl = '';
             persistAllData();
             renderShell();
-            showToast('Logo kop surat dihapus.', 'info');
+            showToast('Logo dihapus.', 'info');
         }
 
         function submitAddSignatory(event) {
@@ -4719,36 +4713,36 @@
         function renderAdminSupabase(container) {
             const cfg = getSupabaseConfig();
             container.innerHTML = `
-                <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-4">
+                <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-4">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <div>
-                            <h3 class="text-sm font-extrabold text-slate-900">Koneksi Database Supabase</h3>
-                            <p class="text-xs text-slate-500">Project Ref: <strong class="text-slate-800">${escapeHtml(SUPABASE_PROJECT_REF)}</strong> • Status: <strong class="text-violet-700">${escapeHtml(cfg.lastSyncStatus)}</strong></p>
+                            <h3 class="text-sm font-extrabold text-slate-900">Sinkronisasi Supabase</h3>
+                            <p class="text-xs text-slate-500">Project: <strong class="text-slate-800">${escapeHtml(SUPABASE_PROJECT_REF)}</strong> • Status: <strong class="text-violet-700">${escapeHtml(cfg.lastSyncStatus)}</strong></p>
                         </div>
-                        ${cfg.lastSyncAt ? `<span class="text-[11px] font-bold text-slate-500">Terakhir sync: ${escapeHtml(cfg.lastSyncAt)}</span>` : ''}
+                        ${cfg.lastSyncAt ? `<span class="text-[11px] font-bold text-slate-500">Terakhir: ${escapeHtml(cfg.lastSyncAt)}</span>` : ''}
                     </div>
 
                     <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed">
-                        <strong>Catatan Keamanan Kunci Supabase:</strong> Kunci yang diawali <code>sb_secret_...</code> adalah kunci rahasia (<em>secret/service role</em>) dan <strong>tidak boleh ditanam langsung pada kode frontend publik</strong>. Untuk koneksi browser/GitHub Pages, gunakan <strong>Publishable / Anon Key</strong> dari menu <em>Project Settings → API Keys</em> di dashboard Supabase, lalu pastikan policy RLS pada tabel sudah mengizinkan akses yang sesuai.
+                        Gunakan <strong>Publishable / Anon Key</strong> dari dasbor Supabase untuk koneksi aplikasi. Jangan memasukkan kunci rahasia (<code>sb_secret_...</code>) ke aplikasi klien.
                     </div>
 
                     <form onsubmit="submitSupabaseConfigForm(event)" class="space-y-3">
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Supabase Project URL</label>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Project URL</label>
                             <input type="url" id="sb-project-url" required value="${escapeHtml(cfg.url || DEFAULT_SUPABASE_URL)}" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-semibold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1">Publishable / Anon Key (untuk koneksi aplikasi)</label>
-                            <input type="text" id="sb-anon-key" value="${escapeHtml(cfg.anonKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY)}" placeholder="Tempelkan Publishable / Anon Key Supabase di sini..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-mono">
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Publishable / Anon Key</label>
+                            <input type="text" id="sb-anon-key" value="${escapeHtml(cfg.anonKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY)}" placeholder="Tempelkan Publishable / Anon Key..." class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-mono">
                         </div>
                         <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                             <input type="checkbox" id="sb-auto-sync" ${cfg.autoSync ? 'checked' : ''} class="rounded border-slate-300 text-violet-600">
-                            <span>Sinkronkan perubahan data otomatis ke Supabase</span>
+                            <span>Sinkronkan otomatis saat ada perubahan data</span>
                         </label>
                         <div class="flex flex-wrap gap-2 pt-2">
-                            <button type="submit" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan Konfigurasi</button>
-                            <button type="button" onclick="syncAllToSupabase(false)" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim / Sync ke Supabase</button>
-                            <button type="button" onclick="pullAllFromSupabase()" class="px-4 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">Tarik Data dari Supabase</button>
+                            <button type="submit" class="px-4 py-2 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">Simpan</button>
+                            <button type="button" onclick="syncAllToSupabase(false)" class="px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">Kirim ke Supabase</button>
+                            <button type="button" onclick="pullAllFromSupabase()" class="px-4 py-2 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">Tarik Data</button>
                         </div>
                     </form>
                 </div>
@@ -4762,7 +4756,7 @@
             const autoSync = Boolean(document.getElementById('sb-auto-sync')?.checked);
 
             if (anonKey.startsWith('sb_secret_')) {
-                showToast('Kunci sb_secret_ tidak digunakan di browser. Gunakan Publishable / Anon Key dari Supabase.', 'warning');
+                showToast('Gunakan Publishable / Anon Key, bukan kunci rahasia.', 'warning');
                 return;
             }
 
@@ -4770,7 +4764,7 @@
                 url,
                 anonKey,
                 autoSync,
-                lastSyncStatus: anonKey ? 'Konfigurasi Tersimpan' : 'Menunggu Anon Key'
+                lastSyncStatus: anonKey ? 'Konfigurasi Tersimpan' : 'Menunggu Kunci'
             });
             resetSupabaseClientCache();
             renderShell();
@@ -4784,11 +4778,11 @@
             const totalPointsHistory = (state.data.pointsHistory || []).length;
 
             container.innerHTML = `
-                <div class="bg-white rounded-3xl border border-violet-100 p-5 space-y-5">
+                <div class="bg-white rounded-3xl border border-violet-100 p-4 sm:p-5 space-y-5">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <div>
-                            <h3 class="text-sm font-extrabold text-slate-900">Export &amp; Import Data KARMA</h3>
-                            <p class="text-xs text-slate-500">Cadangkan seluruh data sistem (JSON) atau export/import data siswa (CSV)</p>
+                            <h3 class="text-sm font-extrabold text-slate-900">Data &amp; Cadangan</h3>
+                            <p class="text-xs text-slate-500">Cadangkan seluruh data (JSON) atau unduh/unggah data (CSV)</p>
                         </div>
                         <span class="text-[11px] font-bold text-violet-700 bg-violet-50 border border-violet-100 px-3 py-1 rounded-full self-start sm:self-auto">
                             ${totalStudents} Siswa • ${totalPkl} PKL • ${totalUkk} UKK
@@ -4796,64 +4790,61 @@
                     </div>
 
                     <div class="space-y-2">
-                        <p class="text-xs font-extrabold text-slate-800">1. Backup &amp; Restore Penuh (JSON)</p>
+                        <p class="text-xs font-extrabold text-slate-800">Cadangan Penuh (JSON)</p>
                         <div class="flex flex-wrap gap-2">
                             <button type="button" onclick="exportJsonBackup()" class="px-4 py-2.5 rounded-2xl bg-violet-600 text-white text-xs font-extrabold hover:bg-violet-700 cursor-pointer">
-                                Export Semua Data (JSON)
+                                Unduh JSON
                             </button>
                             <label class="px-4 py-2.5 rounded-2xl bg-violet-50 text-violet-700 border border-violet-200 text-xs font-extrabold hover:bg-violet-100 cursor-pointer">
-                                Import Data (JSON)
+                                Unggah JSON
                                 <input type="file" accept=".json,application/json" onchange="importJsonBackup(event)" class="hidden">
                             </label>
                         </div>
                     </div>
 
                     <div class="space-y-2 pt-2 border-t border-slate-100">
-                        <p class="text-xs font-extrabold text-slate-800">2. Export &amp; Import Data Siswa (CSV)</p>
-                        <p class="text-[11px] text-slate-500">Kolom CSV: <span class="font-semibold text-slate-700">Nama, NISN, Kelas, No_WA_Ortu, Poin, Status</span></p>
+                        <p class="text-xs font-extrabold text-slate-800">Data Siswa &amp; Poin (CSV)</p>
                         <div class="flex flex-wrap gap-2">
                             <button type="button" onclick="exportStudentsCsv()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700 cursor-pointer">
-                                Export Siswa (CSV)
+                                Unduh Siswa CSV
                             </button>
                             <label class="px-4 py-2.5 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-extrabold hover:bg-emerald-100 cursor-pointer">
-                                Import Siswa (CSV)
+                                Unggah Siswa CSV
                                 <input type="file" accept=".csv,text/csv" onchange="importStudentsCsv(event)" class="hidden">
                             </label>
                             <button type="button" onclick="exportPointsHistoryCsv()" class="px-4 py-2.5 rounded-2xl bg-slate-100 text-slate-800 border border-slate-200 text-xs font-extrabold hover:bg-slate-200 cursor-pointer">
-                                Export Riwayat Poin (CSV) (${totalPointsHistory})
+                                Unduh Riwayat Poin CSV (${totalPointsHistory})
                             </button>
                         </div>
                     </div>
 
                     <div class="space-y-2 pt-2 border-t border-slate-100">
-                        <p class="text-xs font-extrabold text-slate-800">3. Export &amp; Import Data Guru (CSV)</p>
-                        <p class="text-[11px] text-slate-500">Kolom CSV: <span class="font-semibold text-slate-700">Nama, NIP, Jabatan, Mapel_Keahlian, No_HP</span> (NIP kosong otomatis <span class="font-bold">-</span>)</p>
+                        <p class="text-xs font-extrabold text-slate-800">Data Guru (CSV)</p>
                         <div class="flex flex-wrap gap-2">
                             <button type="button" onclick="exportTeachersCsv()" class="px-4 py-2.5 rounded-2xl bg-sky-600 text-white text-xs font-extrabold hover:bg-sky-700 cursor-pointer">
-                                Export Guru (CSV)
+                                Unduh Guru CSV
                             </button>
                             <label class="px-4 py-2.5 rounded-2xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-extrabold hover:bg-sky-100 cursor-pointer">
-                                Import Guru (CSV)
+                                Unggah Guru CSV
                                 <input type="file" accept=".csv,text/csv" onchange="importTeachersCsv(event)" class="hidden">
                             </label>
                         </div>
                     </div>
 
                     <div class="space-y-2 pt-2 border-t border-slate-100">
-                        <p class="text-xs font-extrabold text-slate-800">4. Isi Data Dalam Jumlah Banyak (Bulk Data)</p>
-                        <p class="text-[11px] text-slate-500">Tambahkan data siswa, guru, PKL, dan UKK dalam jumlah besar sekaligus untuk pengujian performa atau simulasi penuh.</p>
+                        <p class="text-xs font-extrabold text-slate-800">Data Contoh Massal</p>
                         <div class="flex flex-wrap gap-2">
                             <button type="button" onclick="generateBulkSampleData(60, 15)" class="px-4 py-2.5 rounded-2xl bg-amber-600 text-white text-xs font-extrabold hover:bg-amber-700 cursor-pointer">
-                                + Tambah 60 Siswa &amp; 15 Guru
+                                + 60 Siswa &amp; 15 Guru
                             </button>
                             <button type="button" onclick="generateBulkSampleData(150, 30)" class="px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-extrabold hover:bg-slate-800 cursor-pointer">
-                                + Tambah 150 Siswa &amp; 30 Guru
+                                + 150 Siswa &amp; 30 Guru
                             </button>
                         </div>
                     </div>
 
-                    <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <span class="text-xs text-slate-500">Kembalikan ke data bawaan awal sistem:</span>
+                    <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-xs text-slate-500">Kembalikan ke data awal:</span>
                         <button type="button" onclick="resetDemoData()" class="px-4 py-2 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold hover:bg-rose-100 cursor-pointer">
                             Reset Data Awal
                         </button>
@@ -4910,7 +4901,7 @@
 
         function exportStudentsCsv() {
             const rows = [
-                ['Nama', 'NISN', 'Kelas', 'No_WA_Ortu', 'Poin', 'Status'],
+                ['Nama', 'NIS', 'Kelas', 'No_WA_Ortu', 'Poin', 'Status'],
                 ...(state.data.students || []).map(s => [
                     s.name || '',
                     s.nis || '',
@@ -4922,9 +4913,9 @@
             ];
             const csvText = rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
             triggerFileDownload(csvText, `siswa-karma-rpl-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
-            addActivityLog(`Export data siswa CSV (${(state.data.students || []).length} siswa).`);
+            addActivityLog(`Unduh CSV siswa (${(state.data.students || []).length} siswa).`);
             persistAllData();
-            showToast('Data siswa CSV berhasil diexport.', 'success');
+            showToast('CSV siswa diunduh.', 'success');
         }
 
         function importStudentsCsv(event) {
@@ -4942,12 +4933,12 @@
                         .filter(Boolean);
 
                     if (lines.length < 2) {
-                        showToast('File CSV kosong atau tidak memiliki data siswa.', 'warning');
+                        showToast('File CSV kosong.', 'warning');
                         return;
                     }
 
                     const firstCols = parseCsvLine(lines[0]).map(c => c.toLowerCase());
-                    const hasHeader = firstCols.includes('nama') || firstCols.includes('nis') || firstCols.includes('nisn') || firstCols.includes('name');
+                    const hasHeader = firstCols.includes('nama') || firstCols.includes('nis') || firstCols.includes('name');
                     const dataLines = hasHeader ? lines.slice(1) : lines;
 
                     if (!Array.isArray(state.data.students)) state.data.students = [];
@@ -5004,14 +4995,14 @@
                     });
 
                     if (!addedCount && !updatedCount) {
-                        showToast('Tidak ada baris siswa valid yang dapat diimport.', 'warning');
+                        showToast('Tidak ada data siswa valid.', 'warning');
                         return;
                     }
 
-                    addActivityLog(`Import CSV siswa: ${addedCount} baru, ${updatedCount} diperbarui.`);
+                    addActivityLog(`Unggah CSV siswa: ${addedCount} baru, ${updatedCount} diperbarui.`);
                     persistAllData();
                     renderShell();
-                    showToast(`Import CSV selesai (${addedCount} baru, ${updatedCount} diperbarui).`, 'success');
+                    showToast(`CSV siswa diproses (${addedCount} baru, ${updatedCount} diperbarui).`, 'success');
                 } catch (_) {
                     showToast('Gagal memproses file CSV siswa.', 'error');
                 } finally {
@@ -5023,7 +5014,7 @@
 
         function exportTeachersCsv() {
             const rows = [
-                ['Nama', 'NIP', 'Jabatan', 'Mapel_Keahlian', 'No_HP'],
+                ['Nama', 'NIP', 'Jabatan', 'Bidang', 'No_HP'],
                 ...(state.data.teachers || []).map(t => [
                     t.name || '',
                     formatNipDisplay(t.nip),
@@ -5034,9 +5025,9 @@
             ];
             const csvText = rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
             triggerFileDownload(csvText, `guru-karma-rpl-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
-            addActivityLog(`Export data guru CSV (${(state.data.teachers || []).length} guru).`);
+            addActivityLog(`Unduh CSV guru (${(state.data.teachers || []).length} guru).`);
             persistAllData();
-            showToast('Data guru CSV berhasil diexport.', 'success');
+            showToast('CSV guru diunduh.', 'success');
         }
 
         function importTeachersCsv(event) {
@@ -5054,7 +5045,7 @@
                         .filter(Boolean);
 
                     if (lines.length < 2) {
-                        showToast('File CSV guru kosong atau tidak memiliki data.', 'warning');
+                        showToast('File CSV guru kosong.', 'warning');
                         return;
                     }
 
@@ -5107,14 +5098,14 @@
                     });
 
                     if (!addedCount && !updatedCount) {
-                        showToast('Tidak ada baris guru valid yang dapat diimport.', 'warning');
+                        showToast('Tidak ada data guru valid.', 'warning');
                         return;
                     }
 
-                    addActivityLog(`Import CSV guru: ${addedCount} baru, ${updatedCount} diperbarui.`);
+                    addActivityLog(`Unggah CSV guru: ${addedCount} baru, ${updatedCount} diperbarui.`);
                     persistAllData();
                     renderShell();
-                    showToast(`Import CSV guru selesai (${addedCount} baru, ${updatedCount} diperbarui).`, 'success');
+                    showToast(`CSV guru diproses (${addedCount} baru, ${updatedCount} diperbarui).`, 'success');
                 } catch (_) {
                     showToast('Gagal memproses file CSV guru.', 'error');
                 } finally {
@@ -5214,7 +5205,7 @@
                     status: k % 2 === 0 ? 'Selesai' : 'Aktif',
                     score,
                     journalCount: 80 + k * 2,
-                    notes: 'Data simulasi massal PKL.',
+                    notes: 'Data simulasi PKL.',
                     competencies: 'Perancangan antarmuka web responsif, pengembangan REST API, dan pengelolaan repository Git.',
                     aspectScores: {},
                     monitoringLogs: [],
@@ -5238,20 +5229,20 @@
                     status: score >= 75 ? 'Kompeten' : 'Belum Kompeten',
                     score,
                     criteriaScores: { planning: score, implementation: score, testing: score, presentation: score },
-                    notes: 'Data simulasi massal UKK.'
+                    notes: 'Data simulasi UKK.'
                 });
             }
 
             addActivityLog(`Menambahkan data massal: +${addedStudents.length} siswa dan +${addedTeachers.length} guru.`);
             persistAllData();
             renderShell();
-            showToast(`Berhasil menambah ${addedStudents.length} siswa dan ${addedTeachers.length} guru.`, 'success');
+            showToast(`Ditambahkan ${addedStudents.length} siswa dan ${addedTeachers.length} guru.`, 'success');
         }
 
         function exportPointsHistoryCsv() {
             const studentMap = new Map((state.data.students || []).map(s => [s.id, s]));
             const rows = [
-                ['Tanggal', 'Nama_Siswa', 'Kelas', 'NISN', 'Kategori', 'Perubahan_Poin', 'Keterangan'],
+                ['Tanggal', 'Nama', 'Kelas', 'NIS', 'Kategori', 'Perubahan_Poin', 'Keterangan'],
                 ...(state.data.pointsHistory || []).map(h => {
                     const st = studentMap.get(h.studentId) || {};
                     return [
@@ -5267,7 +5258,7 @@
             ];
             const csvText = rows.map(r => r.map(escapeCsvCell).join(',')).join('\n');
             triggerFileDownload(csvText, `riwayat-poin-karma-rpl-${getTodayISO()}.csv`, 'text/csv;charset=utf-8;');
-            showToast('Riwayat poin CSV berhasil diexport.', 'success');
+            showToast('Riwayat poin CSV diunduh.', 'success');
         }
 
         function exportJsonBackup() {
@@ -5276,9 +5267,9 @@
                 `karma-rpl-kasomalang-${getTodayISO()}.json`,
                 'application/json'
             );
-            addActivityLog('Export backup penuh sistem (JSON).');
+            addActivityLog('Unduh cadangan data (JSON).');
             persistAllData();
-            showToast('Backup JSON berhasil diexport.', 'success');
+            showToast('Cadangan JSON diunduh.', 'success');
         }
 
         function importJsonBackup(event) {
@@ -5290,14 +5281,14 @@
                 try {
                     const parsed = JSON.parse(String(reader.result || '{}'));
                     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.students)) {
-                        showToast('Format file backup tidak valid.', 'error');
+                        showToast('Format file tidak valid.', 'error');
                         return;
                     }
                     state.data = { ...createInitialData(), ...parsed };
-                    addActivityLog('Import data backup sistem (JSON).');
+                    addActivityLog('Unggah data cadangan (JSON).');
                     persistAllData();
                     renderShell();
-                    showToast('Data backup berhasil diimport.', 'success');
+                    showToast('Data cadangan dipulihkan.', 'success');
                 } catch (_) {
                     showToast('Gagal membaca file JSON.', 'error');
                 } finally {
@@ -5311,12 +5302,8 @@
             state.data = createInitialData();
             persistAllData();
             renderShell();
-            showToast('Data direset ke pengaturan awal KARMA.', 'info');
+            showToast('Data dikembalikan ke pengaturan awal.', 'info');
         }
-
-        // =========================================================================
-        // INITIALIZATION
-        // =========================================================================
 
         window.addEventListener('DOMContentLoaded', () => {
             renderShell();
